@@ -1,4 +1,4 @@
-﻿"""
+"""
 FIRELINE - Controlled Response Experiment
 PS1: THE WIND SHIFT
 
@@ -50,7 +50,8 @@ def run_experiment(response_enabled=False, total_steps=15):
             simulator.grid,
             simulator.temperature,
             simulator.humidity,
-            simulator.wind_speed
+            simulator.wind_speed,
+        wind_direction=simulator.wind_direction
         )
 
         risk = predictor.get_summary(risk_grid)

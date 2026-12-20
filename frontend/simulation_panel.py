@@ -329,11 +329,9 @@ def render_simulation_panel(settings):
         )
 
         st.warning(
-            "Baseline runs without the injected PS1 events. "
-            "Adapted includes the wind shift and secondary ignition. "
-            "These results compare different scenario conditions after "
-            "the shared starting environment; they do not prove improved "
-            "fire suppression or containment."
+            "Both baseline and adapted scenarios receive the same three PS1 disruptions: wind shift, unit failure and secondary ignition. "
+            "The adapted scenario additionally performs autonomous resource allocation. "
+            "Fire and risk outcomes are identical in this experiment; resource allocation does not currently modify fire spread or prove improved containment."
         )
 
         metrics = adapted["deployment_metrics"]
@@ -362,5 +360,6 @@ def render_simulation_panel(settings):
         "assignments are synthetic model outputs. Resource assignments "
         "do not modify fire spread or establish containment effectiveness."
     )
+
 
 

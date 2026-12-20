@@ -1,4 +1,4 @@
-﻿"""
+"""
 FIRELINE - Simulation Manager
 PS1: THE WIND SHIFT
 
@@ -126,7 +126,8 @@ class SimulationManager:
             self.simulator.grid,
             self.temperature,
             self.humidity,
-            self.simulator.wind_speed
+            self.simulator.wind_speed,
+        wind_direction=self.simulator.wind_direction
         )
 
         zones = []
@@ -174,7 +175,8 @@ class SimulationManager:
             self.simulator.grid,
             self.temperature,
             self.humidity,
-            self.simulator.wind_speed
+            self.simulator.wind_speed,
+        wind_direction=self.simulator.wind_direction
         )
 
         risk_summary = self.predictor.get_summary(risk_grid)

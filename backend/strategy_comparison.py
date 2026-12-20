@@ -37,14 +37,55 @@ def run_baseline(
     simulator.add_ignition((10, 10))
     simulator.add_ignition((45, 45))
 
-    for _ in range(total_steps):
+    event_history = []
+    failed_units = []
+
+    for step in range(1, total_steps + 1):
+
+        if step == 5:
+            old_direction = simulator.wind_direction
+            old_speed = simulator.wind_speed
+
+            simulator.update_environment(
+                wind_direction="South",
+                wind_speed=35
+            )
+
+            event_history.append({
+                "step": step,
+                "event_type": "WIND_SHIFT",
+                "old_direction": old_direction,
+                "new_direction": "South",
+                "old_speed": old_speed,
+                "new_speed": 35
+            })
+
+        elif step == 8:
+            failed_units.append("F002")
+
+            event_history.append({
+                "step": step,
+                "event_type": "UNIT_FAILURE",
+                "unit_id": "F002"
+            })
+
+        elif step == 11:
+            simulator.add_ignition((48, 45))
+
+            event_history.append({
+                "step": step,
+                "event_type": "SECONDARY_IGNITION",
+                "location": (48, 45)
+            })
+
         simulator.step()
 
     risk_grid = predictor.generate_risk_grid(
         simulator.grid,
         simulator.temperature,
         simulator.humidity,
-        simulator.wind_speed
+        simulator.wind_speed,
+        wind_direction=simulator.wind_direction
     )
 
     return {
@@ -52,8 +93,9 @@ def run_baseline(
         "risk": predictor.get_summary(risk_grid),
         "wind_direction": simulator.wind_direction,
         "wind_speed": simulator.wind_speed,
-        "events": 0,
-        "failed_units": [],
+        "events": len(event_history),
+        "event_history": event_history,
+        "failed_units": failed_units,
         "allocations": None,
         "deployment_metrics": None
     }
@@ -126,15 +168,19 @@ def compare_strategies(
         f"{wind_direction} {wind_speed} km/h"
     )
 
-    print("\nBASELINE")
+    print("\nDISRUPTION VALIDATION")
+    print("Baseline events:", baseline["events"])
+    print("Adapted events:", adapted["events"])
+    print("Baseline failed units:", baseline["failed_units"])
+    print("Adapted failed units:", adapted["failed_units"])
+
+    print("\nBASELINE - NO AUTONOMOUS REALLOCATION")
     print("Fire:", baseline["fire"])
     print("Risk:", baseline["risk"])
 
-    print("\nADAPTED")
+    print("\nADAPTED - AUTONOMOUS REALLOCATION")
     print("Fire:", adapted["fire"])
     print("Risk:", adapted["risk"])
-    print("Events:", adapted["events"])
-    print("Failed units:", adapted["failed_units"])
     print("Allocations:", adapted["allocations"])
 
     return {

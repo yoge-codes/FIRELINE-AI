@@ -1,4 +1,4 @@
-import streamlit as st
+﻿import streamlit as st
 
 from frontend.controls import render_controls
 from frontend.map_view import render_forest_map
@@ -25,18 +25,14 @@ st.markdown("""
     font-family: 'Inter', sans-serif;
 }
 
-header[data-testid="stHeader"] {
-    background: transparent;
-}
+header[data-testid="stHeader"] { background: transparent; }
 
 section[data-testid="stSidebar"] {
     background: linear-gradient(180deg, #0b2113, #07130c);
     border-right: 1px solid #1c5930;
 }
 
-h1, h2, h3 {
-    color: #e8f5ec !important;
-}
+h1, h2, h3 { color: #e8f5ec !important; }
 
 .hero {
     padding: 28px 30px;
@@ -103,17 +99,9 @@ div[data-testid="stMetric"] {
     box-shadow: 0 4px 16px rgba(0,0,0,0.18);
 }
 
-div[data-testid="stMetricLabel"] {
-    color: #9bbba5;
-}
-
-div[data-testid="stMetricValue"] {
-    color: #62ed91;
-}
-
-div[data-testid="stMetricDelta"] {
-    color: #a6d9b4;
-}
+div[data-testid="stMetricLabel"] { color: #9bbba5; }
+div[data-testid="stMetricValue"] { color: #62ed91; }
+div[data-testid="stMetricDelta"] { color: #a6d9b4; }
 
 div[data-testid="stButton"] button {
     background: linear-gradient(90deg, #16783b, #24b85c);
@@ -129,9 +117,7 @@ div[data-testid="stButton"] button:hover {
     color: white;
 }
 
-div[data-testid="stAlert"] {
-    border-radius: 10px;
-}
+div[data-testid="stAlert"] { border-radius: 10px; }
 
 .footer {
     text-align: center;
@@ -141,9 +127,7 @@ div[data-testid="stAlert"] {
     padding: 24px 0 8px 0;
 }
 
-div[data-testid="stTabs"] button {
-    color: #b9d7c1;
-}
+div[data-testid="stTabs"] button { color: #b9d7c1; }
 
 div[data-testid="stTabs"] button[aria-selected="true"] {
     color: #5cf08e;
@@ -179,7 +163,7 @@ st.markdown("""
 
 # SYSTEM OVERVIEW
 st.markdown(
-    '<div class="section-label">🛰️ SYSTEM OVERVIEW</div>',
+    '<div class="section-label">⚙️ SYSTEM OVERVIEW</div>',
     unsafe_allow_html=True
 )
 
@@ -290,36 +274,71 @@ render_analytics(
 )
 
 
+# PS1 MISSION PANEL
+# Run before response intelligence so updated session state is available.
+render_simulation_panel(settings)
+
+
 # RESPONSE INTELLIGENCE
 st.markdown(
     '<div class="section-label">🚒 RESPONSE INTELLIGENCE</div>',
     unsafe_allow_html=True
 )
 
-response1, response2, response3 = st.columns(3)
+allocation_data = st.session_state.get("ps1_allocations")
+mission_results = st.session_state.get("ps1_results")
 
-with response1:
-    st.metric("🚒 RESPONSE UNITS", "3", "Prototype units")
+if allocation_data is not None and mission_results:
+    allocation_rows = allocation_data.get("allocations", [])
+    failed_units = allocation_data.get("failed_units", [])
+    unassigned_zones = allocation_data.get("unassigned_zones", [])
 
-with response2:
-    st.metric(
-        "🎯 PRIORITY ZONES",
-        f"{critical + high:,}",
-        "High / Critical cells"
+    response1, response2, response3 = st.columns(3)
+
+    with response1:
+        st.metric(
+            "🚒 ASSIGNED UNITS",
+            len(allocation_rows),
+            "From completed PS1 mission"
+        )
+
+    with response2:
+        st.metric(
+            "⚠️ FAILED UNITS",
+            len(failed_units)
+        )
+
+    with response3:
+        st.metric(
+            "📍 UNASSIGNED ZONES",
+            len(unassigned_zones)
+        )
+
+    st.caption(
+        "Values are taken from the latest PS1 simulation allocation results."
     )
 
-with response3:
-    st.metric("🧠 SIMULATION CONTROL", status.upper())
+else:
+    response1, response2, response3 = st.columns(3)
+
+    with response1:
+        st.metric("🚒 ASSIGNED UNITS", "—", "Run PS1 mission")
+
+    with response2:
+        st.metric("⚠️ FAILED UNITS", "—")
+
+    with response3:
+        st.metric("📍 UNASSIGNED ZONES", "—")
+
+    st.info("Run the PS1 mission to populate actual resource deployment metrics.")
 
 
 st.info(
-    "ℹ️ FIRELINE currently uses synthetic environmental and forest data. "
-    "The dashboard visualizes simulation risk; it is not a real-world "
-    "wildfire detection or emergency-response system."
+    "ℹ️ FIRELINE uses synthetic environmental and forest data. "
+    "It is an educational simulation, not a real-world wildfire detection "
+    "or emergency-response system."
 )
 
-
-render_simulation_panel(settings)
 
 # FOOTER
 st.markdown("""

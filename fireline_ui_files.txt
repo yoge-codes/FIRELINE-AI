@@ -1,0 +1,2032 @@
+FIRELINE UI SOURCE FILES
+
+
+========== .\frontend\map_view.py ==========
+
+import streamlit as st
+import numpy as np
+import plotly.graph_objects as go
+
+from backend.simulation_manager import get_forest_data
+
+
+BACKGROUND = "#07130c"
+
+TERRAIN_COLORS = [
+    [0.00, "#102f25"],
+    [0.20, "#185438"],
+    [0.40, "#28784a"],
+    [0.60, "#579653"],
+    [0.80, "#a0a65b"],
+    [1.00, "#d1bd83"],
+]
+
+RISK_COLORS = [
+    [0.00, "#22c55e"],
+    [0.40, "#a3e635"],
+    [0.60, "#facc15"],
+    [0.80, "#f97316"],
+    [1.00, "#ef4444"],
+]
+
+FIRE_COLORS = [
+    [0.00, "#174D32"],
+    [0.33, "#174D32"],
+    [0.34, "#FF9D36"],
+    [0.66, "#FF9D36"],
+    [0.67, "#626B78"],
+    [1.00, "#626B78"],
+]
+
+
+def load_forest_data():
+    """Load and validate backend forest data."""
+
+    forest = get_forest_data()
+
+    required = ["row", "col", "elevation", "fire_risk"]
+
+    for field in required:
+        if field not in forest:
+            raise ValueError(f"Missing forest field: {field}")
+
+    x = np.asarray(forest["col"])
+    y = np.asarray(forest["row"])
+
+    terrain = np.asarray(forest["elevation"], dtype=float)
+    risk = np.asarray(forest["fire_risk"], dtype=float)
+
+    expected = (64, 64)
+
+    for name, array in [
+        ("X coordinates", x),
+        ("Y coordinates", y),
+        ("Elevation", terrain),
+        ("Risk", risk)
+    ]:
+        if array.shape != expected:
+            raise ValueError(
+                f"{name} must have shape {expected}, "
+                f"received {array.shape}"
+            )
+
+    if not np.isfinite(terrain).all():
+        raise ValueError("Invalid elevation values.")
+
+    if not np.isfinite(risk).all():
+        raise ValueError("Invalid risk values.")
+
+    if np.any((risk < 0) | (risk > 100)):
+        raise ValueError("Risk must be between 0 and 100.")
+
+    return x, y, terrain, risk
+
+
+def get_ps1_grids():
+    """Get saved PS1 snapshots from Streamlit session state."""
+
+    results = st.session_state.get("ps1_results") or []
+
+    grids = []
+
+    for item in results:
+        if not isinstance(item, dict) or "grid" not in item:
+            continue
+
+        grid = np.asarray(item["grid"])
+
+        if grid.ndim != 2:
+            continue
+
+        grids.append({
+            "step": item.get("step", len(grids) + 1),
+            "grid": grid
+        })
+
+    return grids
+
+
+def get_grid_points(grid):
+    """Extract burning and burned cell coordinates."""
+
+    grid = np.asarray(grid)
+
+    burning_rows, burning_cols = np.where(grid == 1)
+    burned_rows, burned_cols = np.where(grid == 2)
+
+    return (
+        burning_cols,
+        burning_rows,
+        burned_cols,
+        burned_rows
+    )
+
+
+def add_animation_controls(fig, frame_count):
+    """Add Play, Pause and timeline controls to a Plotly figure."""
+
+    if frame_count == 0:
+        return fig
+
+    slider_steps = []
+
+    for index in range(frame_count):
+        slider_steps.append({
+            "args": [
+                [str(index)],
+                {
+                    "frame": {
+                        "duration": 450,
+                        "redraw": True
+                    },
+                    "mode": "immediate",
+                    "transition": {"duration": 150}
+                }
+            ],
+            "label": str(index + 1),
+            "method": "animate"
+        })
+
+    fig.update_layout(
+        updatemenus=[
+            {
+                "type": "buttons",
+                "showactive": False,
+                "direction": "left",
+                "x": 0.05,
+                "y": 1.12,
+                "buttons": [
+                    {
+                        "label": "? PLAY FIRE",
+                        "method": "animate",
+                        "args": [
+                            None,
+                            {
+                                "frame": {
+                                    "duration": 450,
+                                    "redraw": True
+                                },
+                                "fromcurrent": True,
+                                "transition": {"duration": 150}
+                            }
+                        ]
+                    },
+                    {
+                        "label": "? PAUSE",
+                        "method": "animate",
+                        "args": [
+                            [None],
+                            {
+                                "frame": {
+                                    "duration": 0,
+                                    "redraw": False
+                                },
+                                "mode": "immediate",
+                                "transition": {"duration": 0}
+                            }
+                        ]
+                    }
+                ]
+            }
+        ],
+        sliders=[
+            {
+                "active": 0,
+                "x": 0.05,
+                "y": 1.04,
+                "len": 0.90,
+                "currentvalue": {
+                    "prefix": "?? STEP: "
+                },
+                "steps": slider_steps
+            }
+        ]
+    )
+
+    return fig
+
+
+def create_3d_terrain(x, y, terrain, risk, grids):
+    """Create animated 3D terrain with forest and fire markers."""
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Surface(
+            x=x,
+            y=y,
+            z=terrain,
+            surfacecolor=terrain,
+            colorscale=TERRAIN_COLORS,
+            showscale=True,
+            colorbar=dict(title="ELEVATION"),
+            lighting=dict(
+                ambient=0.45,
+                diffuse=0.9,
+                roughness=0.8,
+                specular=0.25
+            ),
+            contours=dict(
+                z=dict(
+                    show=True,
+                    usecolormap=True,
+                    highlightcolor="#d9fbe2",
+                    width=2
+                )
+            ),
+            name="Terrain"
+        )
+    )
+
+    # Illustrative tree coverage
+    tree_rows = np.arange(2, 62, 4)
+    tree_cols = np.arange(2, 62, 4)
+
+    tree_x, tree_y = np.meshgrid(tree_cols, tree_rows)
+
+    tree_x = tree_x.flatten()
+    tree_y = tree_y.flatten()
+
+    tree_z = terrain[
+        tree_y.astype(int),
+        tree_x.astype(int)
+    ]
+
+    fig.add_trace(
+        go.Scatter3d(
+            x=tree_x,
+            y=tree_y,
+            z=tree_z + 2,
+            mode="markers",
+            marker=dict(
+                size=5,
+                color="#36b85b",
+                opacity=0.85,
+                symbol="diamond"
+            ),
+            name="?? Illustrative Trees",
+            hoverinfo="skip"
+        )
+    )
+
+    # Static risk markers
+    risk_rows, risk_cols = np.where(risk >= 60)
+
+    fig.add_trace(
+        go.Scatter3d(
+            x=risk_cols,
+            y=risk_rows,
+            z=terrain[risk_rows, risk_cols] + 2,
+            mode="markers",
+            marker=dict(
+                size=3,
+                color=risk[risk_rows, risk_cols],
+                colorscale=RISK_COLORS,
+                cmin=0,
+                cmax=100,
+                opacity=0.8
+            ),
+            name="?? High Risk"
+        )
+    )
+
+    # Animated burning cells
+    fig.add_trace(
+        go.Scatter3d(
+            x=[],
+            y=[],
+            z=[],
+            mode="markers",
+            marker=dict(
+                size=7,
+                color="#ff6b00",
+                symbol="circle",
+                opacity=1
+            ),
+            name="?? Burning"
+        )
+    )
+
+    # Animated burned cells
+    fig.add_trace(
+        go.Scatter3d(
+            x=[],
+            y=[],
+            z=[],
+            mode="markers",
+            marker=dict(
+                size=4,
+                color="#777777",
+                opacity=0.8
+            ),
+            name="? Burned"
+        )
+    )
+
+    frames = []
+
+    for index, item in enumerate(grids):
+
+        grid = item["grid"]
+
+        if grid.shape != terrain.shape:
+            continue
+
+        bx, by, dx, dy = get_grid_points(grid)
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+                data=[
+                    go.Scatter3d(
+                        x=bx,
+                        y=by,
+                        z=terrain[by, bx] + 3
+                    ),
+                    go.Scatter3d(
+                        x=dx,
+                        y=dy,
+                        z=terrain[dy, dx] + 1
+                    )
+                ],
+                traces=[3, 4]
+            )
+        )
+
+    fig.frames = frames
+
+    fig.update_layout(
+        title="?? FIRELINE | 3D FOREST DIGITAL TERRAIN",
+        height=700,
+        template="plotly_dark",
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+        margin=dict(l=0, r=20, t=100, b=0),
+        scene=dict(
+            bgcolor=BACKGROUND,
+            xaxis_title="FOREST X",
+            yaxis_title="FOREST Y",
+            zaxis_title="ELEVATION",
+            aspectratio=dict(x=1, y=1, z=0.45),
+            camera=dict(
+                eye=dict(x=1.65, y=-1.75, z=1.4)
+            )
+        ),
+        legend=dict(
+            orientation="h",
+            y=-0.05
+        )
+    )
+
+    add_animation_controls(fig, len(frames))
+
+    return fig
+
+
+def create_2d_elevation(x, y, terrain, grids):
+    """Create animated 2D elevation map."""
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Heatmap(
+            x=x[0],
+            y=y[:, 0],
+            z=terrain,
+            colorscale=TERRAIN_COLORS,
+            colorbar=dict(title="ELEVATION"),
+            name="Elevation"
+        )
+    )
+
+    fig.add_trace(
+        go.Contour(
+            x=x[0],
+            y=y[:, 0],
+            z=terrain,
+            showscale=False,
+            contours=dict(
+                coloring="none",
+                showlabels=True
+            ),
+            line=dict(
+                color="#e5f4c5",
+                width=1
+            ),
+            name="Elevation Contours"
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+            mode="markers",
+            marker=dict(
+                color="#ff6b00",
+                size=8,
+                symbol="circle"
+            ),
+            name="?? Burning"
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+            mode="markers",
+            marker=dict(
+                color="#777777",
+                size=5
+            ),
+            name="? Burned"
+        )
+    )
+
+    frames = []
+
+    for index, item in enumerate(grids):
+
+        grid = item["grid"]
+
+        if grid.shape != terrain.shape:
+            continue
+
+        bx, by, dx, dy = get_grid_points(grid)
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+                data=[
+                    go.Scatter(x=bx, y=by),
+                    go.Scatter(x=dx, y=dy)
+                ],
+                traces=[2, 3]
+            )
+        )
+
+    fig.frames = frames
+
+    fig.update_layout(
+        title="??? 2D TERRAIN ELEVATION",
+        height=580,
+        template="plotly_dark",
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+        xaxis_title="FOREST X",
+        yaxis_title="FOREST Y",
+        yaxis=dict(
+            autorange="reversed",
+            scaleanchor="x",
+            scaleratio=1
+        ),
+        margin=dict(l=35, r=20, t=100, b=35)
+    )
+
+    add_animation_controls(fig, len(frames))
+
+    return fig
+
+
+def create_risk_heatmap(risk, grids):
+    """Create animated risk map with fire overlays."""
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Heatmap(
+            z=risk,
+            x=np.arange(64),
+            y=np.arange(64),
+            colorscale=RISK_COLORS,
+            zmin=0,
+            zmax=100,
+            colorbar=dict(title="RISK SCORE"),
+            name="Risk"
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+            mode="markers",
+            marker=dict(
+                color="#ff6b00",
+                size=8,
+                symbol="circle"
+            ),
+            name="?? Burning"
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+            mode="markers",
+            marker=dict(
+                color="#777777",
+                size=5
+            ),
+            name="? Burned"
+        )
+    )
+
+    frames = []
+
+    for index, item in enumerate(grids):
+
+        grid = item["grid"]
+
+        if grid.shape != risk.shape:
+            continue
+
+        bx, by, dx, dy = get_grid_points(grid)
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+                data=[
+                    go.Scatter(x=bx, y=by),
+                    go.Scatter(x=dx, y=dy)
+                ],
+                traces=[1, 2]
+            )
+        )
+
+    fig.frames = frames
+
+    fig.update_layout(
+        title="?? 2D FOREST RISK HEATMAP",
+        height=580,
+        template="plotly_dark",
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+        xaxis_title="FOREST X",
+        yaxis_title="FOREST Y",
+        yaxis=dict(
+            autorange="reversed",
+            scaleanchor="x",
+            scaleratio=1
+        ),
+        margin=dict(l=35, r=20, t=100, b=35)
+    )
+
+    add_animation_controls(fig, len(frames))
+
+    return fig
+
+
+def create_simulation_grid(grids):
+    """Create the animated PS1 simulation grid."""
+
+    fig = go.Figure()
+
+    if grids:
+        first_grid = grids[0]["grid"]
+    else:
+        first_grid = np.zeros((64, 64), dtype=int)
+
+    fig.add_trace(
+        go.Heatmap(
+            z=first_grid,
+            colorscale=FIRE_COLORS,
+            zmin=0,
+            zmax=2,
+            showscale=False,
+            hovertemplate=(
+                "Row: %{y}<br>"
+                "Column: %{x}<br>"
+                "State: %{z}"
+                "<extra></extra>"
+            )
+        )
+    )
+
+    frames = []
+
+    for index, item in enumerate(grids):
+        frames.append(
+            go.Frame(
+                name=str(index),
+                data=[
+                    go.Heatmap(z=item["grid"])
+                ],
+                traces=[0]
+            )
+        )
+
+    fig.frames = frames
+
+    fig.update_layout(
+        title="?? PS1 FIRE SPREAD SIMULATION",
+        height=580,
+        template="plotly_dark",
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+        xaxis_title="GRID COLUMN",
+        yaxis_title="GRID ROW",
+        yaxis=dict(autorange="reversed"),
+        margin=dict(l=25, r=20, t=100, b=35)
+    )
+
+    add_animation_controls(fig, len(frames))
+
+    return fig
+
+
+def render_forest_map():
+    """Render all four synchronized forest visualization views."""
+
+    st.markdown("### ?? FIRELINE FOREST DIGITAL TWIN")
+
+    st.caption(
+        "??? 64 x 64 GRID | ??? TERRAIN | ?? RISK "
+        "| ?? PS1 FIRE SIMULATION"
+    )
+
+    x, y, terrain, risk = load_forest_data()
+
+    low = int(np.sum(risk < 40))
+    moderate = int(np.sum((risk >= 40) & (risk < 60)))
+    high = int(np.sum((risk >= 60) & (risk < 80)))
+    critical = int(np.sum(risk >= 80))
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    c1.metric("?? LOW", f"{low:,}")
+    c2.metric("?? MODERATE", f"{moderate:,}")
+    c3.metric("?? HIGH", f"{high:,}")
+    c4.metric("?? CRITICAL", f"{critical:,}")
+
+    grids = get_ps1_grids()
+
+    if grids:
+        st.success(
+            f"?? {len(grids)} PS1 simulation snapshots available. "
+            "Use the Play button in each view to animate fire progression."
+        )
+    else:
+        st.info(
+            "Run the PS1 mission to load fire animation snapshots."
+        )
+
+    tabs = st.tabs([
+        "?? 3D FOREST TERRAIN",
+        "??? 2D ELEVATION MAP",
+        "?? 2D RISK HEATMAP",
+        "?? PS1 SIMULATION GRID"
+    ])
+
+    with tabs[0]:
+
+        st.caption(
+            "Explore the 3D terrain. Rotate and zoom. "
+            "Fire markers appear when PS1 snapshots are available."
+        )
+
+        st.plotly_chart(
+            create_3d_terrain(x, y, terrain, risk, grids),
+            width="stretch",
+            config={
+                "scrollZoom": True,
+                "displayModeBar": True,
+                "responsive": True
+            }
+        )
+
+    with tabs[1]:
+
+        st.caption(
+            "Elevation shading and contour lines with animated fire overlay."
+        )
+
+        st.plotly_chart(
+            create_2d_elevation(x, y, terrain, grids),
+            width="stretch",
+            config={
+                "scrollZoom": True,
+                "displayModeBar": True,
+                "responsive": True
+            }
+        )
+
+    with tabs[2]:
+
+        st.caption(
+            "Green = low risk | Yellow = moderate | "
+            "Orange = high | Red = critical"
+        )
+
+        st.plotly_chart(
+            create_risk_heatmap(risk, grids),
+            width="stretch",
+            config={
+                "scrollZoom": True,
+                "displayModeBar": True,
+                "responsive": True
+            }
+        )
+
+    with tabs[3]:
+
+        st.caption(
+            "?? Unburned | ?? Burning | ? Burned"
+        )
+
+        if grids:
+            st.plotly_chart(
+                create_simulation_grid(grids),
+                width="stretch",
+                config={
+                    "scrollZoom": True,
+                    "displayModeBar": True,
+                    "responsive": True
+                }
+            )
+        else:
+            st.warning(
+                "No PS1 grid snapshots found. Run the PS1 mission first."
+            )
+
+    st.caption(
+        "?? Educational visualization using synthetic backend data. "
+        "Tree markers are illustrative, not measured tree locations. "
+        "This is not a real geographic or emergency-response system."
+    )
+
+    return risk
+
+
+
+========== .\app.py ==========
+"""FIRELINE-AI Streamlit application entry point."""
+
+import streamlit as st
+
+from frontend.home import render_home
+
+st.set_page_config(
+    page_title="FIRELINE | THE WIND SHIFT",
+    page_icon="🔥",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+pages = [
+    st.Page(render_home, title="Home", icon="🔥", default=True),
+    st.Page("frontend/dashboard.py", title="Command Center", icon="🚒"),
+]
+
+st.navigation(pages).run()
+
+
+
+========== D:\projects\FIRELINE-AI-GITHUB\frontend\style.css ==========
+
+:root {
+    --background: #0b1110;
+    --sidebar: #101a17;
+    --surface: #16221e;
+    --border: #293a32;
+    --text: #edf5ef;
+    --muted: #91a49a;
+    --green: #72d99a;
+    --orange: #e7a45d;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: var(--background);
+    color: var(--text);
+    font-family: "Segoe UI", Arial, sans-serif;
+    min-height: 100vh;
+}
+
+.app {
+    display: flex;
+    min-height: 100vh;
+}
+
+.sidebar {
+    width: 250px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    padding: 25px 18px;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 55px;
+}
+
+.brand-icon {
+    width: 42px;
+    height: 42px;
+    background: #254c37;
+    border: 1px solid #477b59;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    color: var(--green);
+    font-weight: 800;
+}
+
+.brand h2 {
+    font-size: 17px;
+}
+
+.brand small {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.nav-heading,
+.eyebrow {
+    color: var(--green);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.7px;
+}
+
+.nav-heading {
+    margin: 0 0 15px 10px;
+}
+
+nav {
+    display: grid;
+    gap: 7px;
+}
+
+.nav-link {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    transition: 0.2s;
+}
+
+.nav-link:hover,
+.nav-link.active {
+    color: var(--green);
+    background: #1d3026;
+}
+
+.sidebar-bottom {
+    margin-top: auto;
+    padding: 15px 8px 0;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+    display: flex;
+    gap: 9px;
+    align-items: center;
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    display: inline-block;
+    box-shadow: 0 0 10px #72d99a77;
+}
+
+.main-content {
+    flex: 1;
+    padding: 35px;
+    min-width: 0;
+}
+
+.topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    margin-bottom: 30px;
+}
+
+h1 {
+    font-size: 27px;
+    margin-top: 7px;
+}
+
+h2 {
+    font-size: 19px;
+}
+
+.system-status {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 11px 15px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 12px;
+}
+
+.welcome {
+    min-height: 190px;
+    background:
+        radial-gradient(ellipse at 90% 50%, #315c3b66, transparent 45%),
+        linear-gradient(120deg, #182c22, #15221c);
+    border: 1px solid #31513c;
+    border-radius: 15px;
+    padding: 35px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+
+.welcome h2 {
+    font-size: 27px;
+    margin: 12px 0;
+}
+
+.welcome p:not(.eyebrow) {
+    color: #afc0b5;
+    max-width: 520px;
+    line-height: 1.7;
+    font-size: 13px;
+}
+
+.welcome-symbol {
+    font-size: 90px;
+    color: var(--green);
+    opacity: 0.5;
+}
+
+.section {
+    margin-top: 35px;
+}
+
+.section-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.section-heading h2 {
+    margin-top: 7px;
+}
+
+.demo-label,
+.preview-tag {
+    color: var(--orange);
+    background: #49351e66;
+    border: 1px solid #76522b;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 15px;
+}
+
+.stat-card,
+.panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.stat-label {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.stat-card h3 {
+    font-size: 25px;
+    margin: 14px 0 8px;
+}
+
+.stat-card p {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.forest-preview {
+    height: 300px;
+    border-radius: 13px;
+    border: 1px solid #34503c;
+    overflow: hidden;
+    position: relative;
+    background:
+        linear-gradient(90deg, #0d1912dd, #0d191277),
+        repeating-linear-gradient(
+            0deg,
+            transparent 0 28px,
+            #91ba8840 29px 30px
+        ),
+        repeating-linear-gradient(
+            90deg,
+            #244c2b 0 28px,
+            #315f35 29px 30px
+        );
+}
+
+.forest-overlay {
+    position: absolute;
+    inset: 0;
+    padding: 35px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+}
+
+.forest-overlay h2 {
+    font-size: 25px;
+    margin: 17px 0 10px;
+}
+
+.forest-overlay p {
+    color: #c0d0c2;
+    font-size: 13px;
+    max-width: 440px;
+    line-height: 1.6;
+}
+
+.preview-grid {
+    margin-top: 20px;
+    color: var(--green);
+    font-size: 10px;
+    letter-spacing: 2px;
+}
+
+.lower-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+.panel h2 {
+    margin: 9px 0 20px;
+}
+
+.sensor-list {
+    display: grid;
+}
+
+.sensor-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+
+.sensor-item:last-child {
+    border-bottom: none;
+}
+
+.planned {
+    color: var(--orange);
+    font-size: 11px;
+}
+
+.empty-state {
+    text-align: center;
+    padding: 15px 5px;
+    color: var(--muted);
+}
+
+.empty-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #23432e;
+    color: var(--green);
+    display: grid;
+    place-items: center;
+    margin: 0 auto 12px;
+}
+
+.empty-state p {
+    font-size: 13px;
+    margin-bottom: 7px;
+}
+
+.empty-state small {
+    font-size: 11px;
+}
+
+.api-panel {
+    margin-top: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+
+.api-details {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 2;
+}
+
+.api-details strong {
+    color: var(--green);
+}
+
+button {
+    border: none;
+    background: #28623e;
+    color: white;
+    border-radius: 8px;
+    padding: 12px 18px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+button:hover {
+    background: #347b4e;
+}
+
+footer {
+    color: var(--muted);
+    font-size: 11px;
+    text-align: center;
+    margin-top: 35px;
+}
+
+@media (max-width: 1000px) {
+    .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 700px) {
+    .sidebar {
+        width: 65px;
+        padding: 15px 8px;
+    }
+
+    .brand {
+        justify-content: center;
+    }
+
+    .brand > div:last-child,
+    .nav-heading,
+    .nav-link:not(.active),
+    .sidebar-bottom span:last-child {
+        display: none;
+    }
+
+    .main-content {
+        padding: 18px;
+    }
+
+    .lower-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .welcome {
+        padding: 22px;
+    }
+
+    .welcome-symbol {
+        display: none;
+    }
+
+    .topbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
+
+@media (max-width: 420px) {
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+
+
+========== .\frontend\dashboard.py ==========
+
+import streamlit as st
+import numpy as np
+import pandas as pd
+
+from frontend.controls import render_controls
+from frontend.map_view import render_forest_map
+from frontend.analytics import render_analytics
+from frontend.simulation_panel import render_simulation_panel
+from backend.simulation_manager import get_forest_data
+from config import GRID_SIZE, TOTAL_CELLS
+
+
+# ==========================================================
+# FIRELINE 2.0 - NEXORA COMMAND CENTER
+# ==========================================================
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+
+.stApp {
+    background:
+        radial-gradient(circle at 10% 0%, #173d24 0%, transparent 30%),
+        linear-gradient(135deg, #06100a, #0b1b11 55%, #06100b);
+    color: #e9f5ed;
+    font-family: 'Inter', sans-serif;
+}
+
+header[data-testid="stHeader"] {
+    background: transparent;
+}
+
+section[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #0c2114, #07120b);
+    border-right: 1px solid #28583a;
+}
+
+.block-container {
+    max-width: 1600px;
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
+}
+
+h1, h2, h3 {
+    color: #e9f5ed !important;
+}
+
+.hero {
+    padding: 35px;
+    border: 1px solid #32784a;
+    border-radius: 20px;
+    background: linear-gradient(115deg, #143b23, #0b1d12 65%, #1b321c);
+    box-shadow: 0 10px 35px rgba(0,0,0,.25);
+    margin-bottom: 25px;
+}
+
+.hero-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: clamp(32px, 5vw, 54px);
+    font-weight: 800;
+    letter-spacing: 4px;
+    color: #55ed8a;
+}
+
+.hero-subtitle {
+    color: #b7d6c0;
+    letter-spacing: 2px;
+    font-size: 12px;
+    margin-top: 10px;
+}
+
+.hero-status {
+    display: inline-block;
+    color: #65f397;
+    border: 1px solid #25894a;
+    background: #10351e;
+    padding: 9px 16px;
+    border-radius: 30px;
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 20px;
+}
+
+.section-label {
+    color: #67e994;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 13px;
+    letter-spacing: 1.5px;
+    border-bottom: 1px solid #28583a;
+    padding-bottom: 10px;
+    margin: 30px 0 18px 0;
+}
+
+div[data-testid="stMetric"] {
+    background: linear-gradient(145deg, #142d1d, #0a1910);
+    border: 1px solid #28583a;
+    border-radius: 14px;
+    padding: 17px;
+}
+
+div[data-testid="stMetricLabel"] {
+    color: #9bb9a4;
+}
+
+div[data-testid="stMetricValue"] {
+    color: #55ed8a;
+}
+
+div[data-testid="stButton"] button {
+    background: linear-gradient(90deg, #16783b, #24b85c);
+    color: white;
+    border: 1px solid #54e989;
+    border-radius: 9px;
+    font-weight: 700;
+}
+
+div[data-testid="stButton"] button:hover {
+    background: linear-gradient(90deg, #219c4e, #35d875);
+    color: white;
+}
+
+.footer {
+    text-align: center;
+    color: #789783;
+    font-size: 11px;
+    letter-spacing: 1px;
+    padding: 30px 0 10px 0;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ==========================================================
+# SIDEBAR CONTROLS
+# ==========================================================
+
+settings = render_controls()
+
+temperature = settings["temperature"]
+humidity = settings["humidity"]
+wind_speed = settings["wind_speed"]
+wind_direction = settings["wind_direction"]
+status = settings["status"]
+
+
+# ==========================================================
+# HEADER
+# ==========================================================
+
+st.markdown("""
+<div class="hero">
+    <div class="hero-title">FIRELINE 2.0</div>
+    <div class="hero-subtitle">
+        WILDFIRE SIMULATION & RESPONSE INTELLIGENCE
+    </div>
+    <div class="hero-status">
+        ● COMMAND CENTER ACTIVE
+    </div>
+    <p style="color:#9fbea8; margin-top:20px;">
+        NEXORA | KNOWLEDGE INSTITUTE OF TECHNOLOGY
+    </p>
+    <p style="color:#9fbea8; font-size:12px;">
+        SYNTHETIC SIMULATION ENVIRONMENT
+    </p>
+</div>
+""", unsafe_allow_html=True)
+
+
+# ==========================================================
+# SYSTEM OVERVIEW
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">SYSTEM OVERVIEW</div>',
+    unsafe_allow_html=True
+)
+
+c1, c2, c3 = st.columns(3)
+
+with c1:
+    st.metric("APPLICATION", "ACTIVE")
+
+with c2:
+    st.metric("FOREST GRID", f"{GRID_SIZE} × {GRID_SIZE}")
+
+with c3:
+    st.metric("TOTAL GRID CELLS", f"{TOTAL_CELLS:,}")
+
+
+# ==========================================================
+# ENVIRONMENTAL CONDITIONS
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">ENVIRONMENTAL CONDITIONS</div>',
+    unsafe_allow_html=True
+)
+
+e1, e2, e3, e4 = st.columns(4)
+
+with e1:
+    st.metric("TEMPERATURE", f"{temperature} °C")
+
+with e2:
+    st.metric("HUMIDITY", f"{humidity}%")
+
+with e3:
+    st.metric("WIND SPEED", f"{wind_speed} km/h")
+
+with e4:
+    st.metric("WIND DIRECTION", str(wind_direction))
+
+
+# ==========================================================
+# FOREST INTELLIGENCE MAP
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">FOREST INTELLIGENCE MAP</div>',
+    unsafe_allow_html=True
+)
+
+st.caption(
+    "Static generated forest dataset. "
+    "This map is separate from the PS1 mission simulation."
+)
+
+render_forest_map()
+
+
+# ==========================================================
+# RISK DATA EXTRACTION
+# ==========================================================
+
+def extract_risk_grid(data):
+
+    if isinstance(data, pd.DataFrame):
+
+        if "fire_risk" in data.columns:
+            values = data["fire_risk"].to_numpy()
+
+        elif "risk" in data.columns:
+            values = data["risk"].to_numpy()
+
+        else:
+            raise ValueError("Risk column not found.")
+
+    elif isinstance(data, dict):
+
+        if "fire_risk" in data:
+            values = data["fire_risk"]
+
+        elif "risk" in data:
+            values = data["risk"]
+
+        elif "forest_data" in data:
+            return extract_risk_grid(data["forest_data"])
+
+        else:
+            raise ValueError("Risk data not found.")
+
+    else:
+        values = data
+
+    risk_array = np.asarray(values, dtype=float)
+
+    if risk_array.size == TOTAL_CELLS:
+        risk_array = risk_array.reshape(GRID_SIZE, GRID_SIZE)
+
+    if risk_array.shape != (GRID_SIZE, GRID_SIZE):
+        raise ValueError(
+            f"Unexpected risk data shape: {risk_array.shape}"
+        )
+
+    if not np.isfinite(risk_array).all():
+        raise ValueError("Risk data contains invalid values.")
+
+    return np.clip(risk_array, 0, 100)
+
+
+forest_data = get_forest_data()
+
+try:
+    risk = extract_risk_grid(forest_data)
+
+except (ValueError, TypeError, KeyError) as error:
+    st.error(f"Forest risk data error: {error}")
+    st.stop()
+
+
+# ==========================================================
+# THREAT INTELLIGENCE
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">FOREST THREAT INTELLIGENCE</div>',
+    unsafe_allow_html=True
+)
+
+low = int((risk < 40).sum())
+moderate = int(((risk >= 40) & (risk < 60)).sum())
+high = int(((risk >= 60) & (risk < 80)).sum())
+critical = int((risk >= 80).sum())
+
+m1, m2, m3, m4 = st.columns(4)
+
+with m1:
+    st.metric("LOW RISK", f"{low:,}")
+
+with m2:
+    st.metric("MODERATE RISK", f"{moderate:,}")
+
+with m3:
+    st.metric("HIGH RISK", f"{high:,}")
+
+with m4:
+    st.metric("CRITICAL RISK", f"{critical:,}")
+
+total_high = high + critical
+average_risk = float(risk.mean())
+
+s1, s2 = st.columns(2)
+
+with s1:
+    st.metric(
+        "HIGH / CRITICAL CELLS",
+        f"{total_high:,}",
+        f"{(total_high / TOTAL_CELLS) * 100:.1f}% of grid"
+    )
+
+with s2:
+    st.metric(
+        "AVERAGE FOREST RISK SCORE",
+        f"{average_risk:.1f}/100"
+    )
+
+
+# ==========================================================
+# ANALYTICS
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">ANALYTICS & INSIGHTS</div>',
+    unsafe_allow_html=True
+)
+
+render_analytics(
+    risk,
+    temperature,
+    humidity,
+    wind_speed
+)
+
+
+# ==========================================================
+# RESPONSE INTELLIGENCE
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">RESPONSE INTELLIGENCE</div>',
+    unsafe_allow_html=True
+)
+
+r1, r2 = st.columns(2)
+
+with r1:
+    st.metric("PROTOTYPE RESPONSE UNITS", "3")
+
+with r2:
+    st.metric("SIMULATION CONTROL", str(status).upper())
+
+
+# ==========================================================
+# PS1 MISSION SIMULATION
+# ==========================================================
+
+st.markdown(
+    '<div class="section-label">PS1 MISSION SIMULATION</div>',
+    unsafe_allow_html=True
+)
+
+st.caption(
+    "PS1 uses a separate synthetic simulation engine. "
+    "Its changing grid is displayed in the mission panel."
+)
+
+render_simulation_panel(settings)
+
+
+# ==========================================================
+# DISCLAIMER
+# ==========================================================
+
+st.info(
+    "FIRELINE 2.0 is an educational prototype using synthetic "
+    "forest and environmental data. It is not a real-world "
+    "wildfire detection, forecasting, or emergency-response system."
+)
+
+
+# ==========================================================
+# FOOTER
+# ==========================================================
+
+st.markdown("""
+<div class="footer">
+    FIRELINE 2.0 | NEXORA | OOTY HACKS 2026
+    <br><br>
+    SYNTHETIC SIMULATION ENVIRONMENT
+    <br>
+    NOT FOR REAL-WORLD FIRE RESPONSE
+</div>
+""", unsafe_allow_html=True)
+
+
+
+========== .\frontend\simulation_panel.py ==========
+
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+
+from backend.ps1_simulation_manager import SimulationManager
+from backend.strategy_comparison import run_baseline, run_adapted
+
+
+def render_simulation_panel(settings):
+
+    st.markdown("---")
+    st.markdown("## PS1 MISSION MONITOR")
+    st.caption("THE WIND SHIFT | Synthetic educational simulation")
+
+    st.info(
+        "Synthetic educational scenario only. "
+        "This system does not predict real wildfires or provide "
+        "real-world emergency-response decisions."
+    )
+
+    # Initialize session state
+    if "ps1_results" not in st.session_state:
+        st.session_state.ps1_results = None
+
+    if "ps1_events" not in st.session_state:
+        st.session_state.ps1_events = None
+
+    if "ps1_allocations" not in st.session_state:
+        st.session_state.ps1_allocations = None
+
+    if "ps1_comparison" not in st.session_state:
+        st.session_state.ps1_comparison = None
+
+    if "ps1_environment" not in st.session_state:
+        st.session_state.ps1_environment = None
+
+    # Read current environmental settings
+    temperature = settings["temperature"]
+    humidity = settings["humidity"]
+    wind_speed = settings["wind_speed"]
+    wind_direction = settings["wind_direction"]
+
+    environment = {
+        "temperature": temperature,
+        "humidity": humidity,
+        "wind_speed": wind_speed,
+        "wind_direction": wind_direction
+    }
+
+    col1, col2 = st.columns([3, 1])
+
+    with col1:
+        st.markdown("### Mission: Dynamic Environmental Escalation")
+        st.write(
+            "15 simulation steps with a wind shift, unit failure, "
+            "secondary ignition and resource reallocation."
+        )
+
+    with col2:
+        run_button = st.button(
+            "RUN PS1 MISSION",
+            width="stretch",
+            type="primary",
+            key="main_run_ps1",
+        ) or st.session_state.pop("ps1_run_requested", False)
+
+    # Run mission
+    if run_button:
+        st.session_state["fireline_status"] = "Running"
+
+        try:
+            with st.spinner("Running PS1 simulation..."):
+
+                manager = SimulationManager(
+                    grid_size=64,
+                    temperature=temperature,
+                    humidity=humidity,
+                    wind_speed=wind_speed,
+                    wind_direction=wind_direction
+                )
+
+                results = manager.run_simulation(total_steps=15)
+
+                st.session_state.ps1_results = results
+                st.session_state.ps1_events = manager.event_history
+                st.session_state.ps1_allocations = manager.allocations
+                st.session_state.ps1_environment = environment.copy()
+
+                baseline = run_baseline(
+                    total_steps=15,
+                    **environment
+                )
+
+                adapted = run_adapted(
+                    total_steps=15,
+                    **environment
+                )
+
+                st.session_state.ps1_comparison = {
+                    "baseline": baseline,
+                    "adapted": adapted
+                }
+
+            st.session_state["fireline_status"] = "Completed"
+            st.session_state.pop("ps1_grid_step", None)
+
+            st.success("PS1 mission and comparison completed.")
+            st.rerun()
+
+        except Exception as error:
+            st.session_state["fireline_status"] = "Error"
+            st.error(f"Simulation error: {error}")
+            return
+
+    results = st.session_state.ps1_results
+
+    if results is None:
+        st.warning("Press RUN PS1 MISSION to start.")
+        return
+
+    # Final simulation data
+    final_result = results[-1]
+    fire = final_result["fire"]
+    risk = final_result["risk"]
+
+    mission_environment = st.session_state.ps1_environment or environment
+
+    # Starting environment
+    st.markdown("### MISSION STARTING ENVIRONMENT")
+
+    e1, e2, e3, e4 = st.columns(4)
+
+    e1.metric("Temperature", f'{mission_environment["temperature"]} C')
+    e2.metric("Humidity", f'{mission_environment["humidity"]}%')
+    e3.metric("Wind Speed", f'{mission_environment["wind_speed"]} km/h')
+    e4.metric("Wind Direction", mission_environment["wind_direction"])
+
+    st.caption(
+        "These are the settings captured when RUN PS1 MISSION was pressed."
+    )
+
+    # Final status
+    st.markdown("### FINAL SIMULATION STATUS")
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    c1.metric("Simulation Steps", final_result["step"])
+    c2.metric("Affected Cells", fire["total_affected"])
+    c3.metric("Burning Cells", fire["burning_cells"])
+    c4.metric("Fire Fronts", fire["fire_fronts"])
+
+    # Final environmental conditions
+    st.markdown("### FINAL ENVIRONMENTAL CONDITIONS")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Wind Direction", final_result["wind_direction"])
+    c2.metric("Wind Speed", f'{final_result["wind_speed"]} km/h')
+    c3.metric("Average Risk", risk["average_risk"])
+
+    # Simulation progression chart
+    st.markdown("### SIMULATION PROGRESSION")
+
+    chart_df = pd.DataFrame({
+        "Step": [item["step"] for item in results],
+        "Burning Cells": [
+            item["fire"]["burning_cells"] for item in results
+        ],
+        "Burned Cells": [
+            item["fire"]["burned_cells"] for item in results
+        ],
+        "Total Affected": [
+            item["fire"]["total_affected"] for item in results
+        ]
+    }).set_index("Step")
+
+    fig = go.Figure()
+
+    for column in chart_df.columns:
+        fig.add_trace(
+            go.Scatter(
+                x=chart_df.index,
+                y=chart_df[column],
+                mode="lines+markers",
+                name=column
+            )
+        )
+
+    fig.update_layout(
+        title="Simulation Progression",
+        xaxis_title="Simulation Step",
+        yaxis_title="Number of Cells",
+        yaxis=dict(rangemode="tozero"),
+        height=380,
+        template="plotly_dark"
+    )
+
+    st.plotly_chart(fig, width="stretch")
+
+    # Event timeline
+    st.markdown("### EVENT TIMELINE")
+
+    event_descriptions = {
+        "WIND_SHIFT": "Wind direction and speed changed",
+        "UNIT_FAILURE": "Firefighting unit became unavailable",
+        "SECONDARY_IGNITION": "Additional synthetic ignition introduced"
+    }
+
+    events = st.session_state.ps1_events or []
+
+    if events:
+        event_rows = []
+
+        for event in events:
+            event_type = event.get("event_type", "Unknown")
+
+            event_rows.append({
+                "Step": event.get("step", "N/A"),
+                "Event": event_type.replace("_", " "),
+                "Description": event_descriptions.get(
+                    event_type, "Scenario event processed"
+                ),
+                "Status": event.get("status", "Unknown")
+            })
+
+        st.dataframe(
+            pd.DataFrame(event_rows),
+            width="stretch",
+            hide_index=True
+        )
+
+    # Resource allocation
+    st.markdown("### RESOURCE ALLOCATION")
+
+    allocation_data = st.session_state.ps1_allocations or {}
+    allocation_rows = allocation_data.get("allocations", [])
+
+    if allocation_rows:
+
+        allocation_df = pd.DataFrame([
+            {
+                "Unit": item.get("unit", "N/A"),
+                "Assigned Zone": item.get("fire_zone", "N/A"),
+                "Risk Category": item.get("risk", "N/A"),
+                "Capacity (synthetic)": item.get("water_capacity", 0),
+                "Grid Distance": item.get("distance", 0)
+            }
+            for item in allocation_rows
+        ])
+
+        st.dataframe(
+            allocation_df,
+            width="stretch",
+            hide_index=True
+        )
+
+    else:
+        st.warning("No resource allocation data available.")
+
+    failed_units = allocation_data.get("failed_units", [])
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Assigned Units", len(allocation_rows))
+    c2.metric("Failed Units", len(failed_units))
+    c3.metric(
+        "Unassigned Zones",
+        len(allocation_data.get("unassigned_zones", []))
+    )
+
+    if failed_units:
+        st.warning("Failed units: " + ", ".join(failed_units))
+
+    # Final risk summary
+    st.markdown("### FINAL RISK SUMMARY")
+
+    risk_cols = st.columns(4)
+
+    risk_cols[0].metric("Average", risk["average_risk"])
+    risk_cols[1].metric("Maximum", risk["maximum_risk"])
+    risk_cols[2].metric("Minimum", risk["minimum_risk"])
+    risk_cols[3].metric(
+        "High / Critical Cells",
+        risk["high_critical_cells"]
+    )
+
+    risk_table = pd.DataFrame(
+        list(risk["risk_categories"].items()),
+        columns=["Risk Category", "Cell Count"]
+    )
+
+    st.dataframe(
+        risk_table,
+        width="stretch",
+        hide_index=True
+    )
+
+    # Baseline vs adapted comparison
+    st.markdown("### BASELINE VS ADAPTED SCENARIO")
+
+    comparison = st.session_state.ps1_comparison
+
+    if comparison:
+
+        baseline = comparison["baseline"]
+        adapted = comparison["adapted"]
+
+        comparison_df = pd.DataFrame([
+            {
+                "Metric": "Total Affected Cells",
+                "Baseline": baseline["fire"]["total_affected"],
+                "Adapted": adapted["fire"]["total_affected"]
+            },
+            {
+                "Metric": "Burning Cells",
+                "Baseline": baseline["fire"]["burning_cells"],
+                "Adapted": adapted["fire"]["burning_cells"]
+            },
+            {
+                "Metric": "Fire Fronts",
+                "Baseline": baseline["fire"]["fire_fronts"],
+                "Adapted": adapted["fire"]["fire_fronts"]
+            },
+            {
+                "Metric": "Average Risk",
+                "Baseline": baseline["risk"]["average_risk"],
+                "Adapted": adapted["risk"]["average_risk"]
+            },
+            {
+                "Metric": "High / Critical Cells",
+                "Baseline": baseline["risk"]["high_critical_cells"],
+                "Adapted": adapted["risk"]["high_critical_cells"]
+            }
+        ])
+
+        st.dataframe(
+            comparison_df,
+            width="stretch",
+            hide_index=True
+        )
+
+        st.caption(
+            f'Both strategies started with: '
+            f'{mission_environment["temperature"]} C | '
+            f'{mission_environment["humidity"]}% humidity | '
+            f'{mission_environment["wind_direction"]} '
+            f'{mission_environment["wind_speed"]} km/h.'
+        )
+
+        st.warning(
+            "Baseline runs without the injected PS1 events. "
+            "Adapted includes the wind shift and secondary ignition. "
+            "These results compare different scenario conditions after "
+            "the shared starting environment; they do not prove improved "
+            "fire suppression or containment."
+        )
+
+        metrics = adapted["deployment_metrics"]
+
+        st.markdown("#### RESOURCE DEPLOYMENT METRICS")
+
+        m1, m2, m3 = st.columns(3)
+
+        m1.metric(
+            "Allocation Coverage",
+            f'{metrics["allocation_coverage_percent"]}%'
+        )
+        m2.metric(
+            "Assigned Capacity",
+            metrics["assigned_water_capacity"]
+        )
+        m3.metric(
+            "Average Grid Distance",
+            metrics["average_grid_distance"]
+        )
+
+        st.caption(metrics["note"])
+
+    st.caption(
+        "All fire statistics, risk scores, grid distances and resource "
+        "assignments are synthetic model outputs. Resource assignments "
+        "do not modify fire spread or establish containment effectiveness."
+    )
+

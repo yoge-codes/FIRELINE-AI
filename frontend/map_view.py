@@ -6,14 +6,19 @@ import plotly.graph_objects as go
 from backend.simulation_manager import get_forest_data
 
 
+# =========================================================
+# FIRELINE VISUAL THEME
+# =========================================================
+
 BACKGROUND = "#07130c"
 
 TERRAIN_COLORS = [
-    [0.00, "#123d25"],
-    [0.25, "#176b36"],
-    [0.50, "#218c45"],
-    [0.75, "#39ad59"],
-    [1.00, "#86d66b"],
+    [0.00, "#102f25"],
+    [0.20, "#185438"],
+    [0.40, "#28784a"],
+    [0.60, "#579653"],
+    [0.80, "#a0a65b"],
+    [1.00, "#d1bd83"],
 ]
 
 RISK_COLORS = [
@@ -24,279 +29,856 @@ RISK_COLORS = [
     [1.00, "#ef4444"],
 ]
 
+FIRE_COLORS = [
+    [0.00, "#174D32"],
+    [0.33, "#174D32"],
+    [0.34, "#FF9D36"],
+    [0.66, "#FF9D36"],
+    [0.67, "#626B78"],
+    [1.00, "#626B78"],
+]
+
+
+# =========================================================
+# LOAD AND VALIDATE FOREST DATA
+# =========================================================
 
 def load_forest_data():
-    """Load and validate forest data from the backend."""
 
     forest = get_forest_data()
 
-    required_fields = [
-        "row",
-        "col",
-        "elevation",
-        "fire_risk"
-    ]
+    required = ["row", "col", "elevation", "fire_risk"]
 
-    for field in required_fields:
+    for field in required:
         if field not in forest:
-            raise ValueError(
-                f"Backend forest data is missing: {field}"
-            )
+            raise ValueError(f"Missing forest field: {field}")
 
-    x = np.asarray(forest["col"])
-    y = np.asarray(forest["row"])
+    x = np.asarray(forest["col"], dtype=float)
+    y = np.asarray(forest["row"], dtype=float)
 
-    terrain = np.asarray(
-        forest["elevation"],
-        dtype=float
-    )
+    terrain = np.asarray(forest["elevation"], dtype=float)
+    risk = np.asarray(forest["fire_risk"], dtype=float)
 
-    risk = np.asarray(
-        forest["fire_risk"],
-        dtype=float
-    )
-
-    expected_shape = (64, 64)
+    expected = (64, 64)
 
     for name, array in [
         ("X coordinates", x),
         ("Y coordinates", y),
         ("Elevation", terrain),
-        ("Fire risk", risk)
+        ("Risk", risk),
     ]:
-        if array.shape != expected_shape:
+        if array.shape != expected:
             raise ValueError(
-                f"{name} must have shape {expected_shape}, "
+                f"{name} must have shape {expected}, "
                 f"received {array.shape}"
             )
 
-    if not np.isfinite(terrain).all():
-        raise ValueError("Elevation data contains invalid values.")
-
-    if not np.isfinite(risk).all():
-        raise ValueError("Fire risk data contains invalid values.")
+        if not np.isfinite(array).all():
+            raise ValueError(f"Invalid values in {name}.")
 
     if np.any((risk < 0) | (risk > 100)):
-        raise ValueError("Fire risk must be between 0 and 100.")
+        raise ValueError("Risk must be between 0 and 100.")
 
     return x, y, terrain, risk
 
 
-def create_terrain_chart(x, y, terrain, risk):
+# =========================================================
+# LOAD PS1 SIMULATION SNAPSHOTS
+# =========================================================
+
+def get_ps1_grids():
+
+    results = st.session_state.get("ps1_results") or []
+
+    grids = []
+
+    for item in results:
+
+        if not isinstance(item, dict):
+            continue
+
+        if "grid" not in item:
+            continue
+
+        try:
+            grid = np.asarray(item["grid"], dtype=int)
+        except (TypeError, ValueError):
+            continue
+
+        if grid.ndim != 2:
+            continue
+
+        if not np.isin(grid, [0, 1, 2]).all():
+            continue
+
+        grids.append({
+            "step": item.get("step", len(grids) + 1),
+            "grid": grid,
+        })
+
+    return grids
+
+
+def get_aligned_grids(grids, expected_shape):
+
+    return [
+        item for item in grids
+        if item["grid"].shape == expected_shape
+    ]
+
+
+# =========================================================
+# EXTRACT FIRE COORDINATES
+# =========================================================
+
+def get_grid_points(grid):
+
+    grid = np.asarray(grid)
+
+    burning_rows, burning_cols = np.where(grid == 1)
+    burned_rows, burned_cols = np.where(grid == 2)
+
+    return (
+        burning_cols,
+        burning_rows,
+        burned_cols,
+        burned_rows,
+    )
+
+
+# =========================================================
+# ANIMATION CONTROLS
+# =========================================================
+
+def add_animation_controls(fig, frame_count):
+
+    if frame_count == 0:
+        return fig
+
+    slider_steps = []
+
+    for index in range(frame_count):
+
+        slider_steps.append({
+            "args": [
+                [str(index)],
+                {
+                    "frame": {
+                        "duration": 450,
+                        "redraw": True,
+                    },
+                    "mode": "immediate",
+                    "transition": {
+                        "duration": 150,
+                    },
+                },
+            ],
+            "label": str(index + 1),
+            "method": "animate",
+        })
+
+    fig.update_layout(
+
+        updatemenus=[
+            {
+                "type": "buttons",
+                "showactive": False,
+                "direction": "left",
+                "x": 0.05,
+                "y": 1.15,
+
+                "buttons": [
+
+                    {
+                        "label": "▶ PLAY FIRE",
+                        "method": "animate",
+                        "args": [
+                            None,
+                            {
+                                "frame": {
+                                    "duration": 450,
+                                    "redraw": True,
+                                },
+                                "fromcurrent": True,
+                                "transition": {
+                                    "duration": 150,
+                                },
+                            },
+                        ],
+                    },
+
+                    {
+                        "label": "⏸ PAUSE",
+                        "method": "animate",
+                        "args": [
+                            [None],
+                            {
+                                "frame": {
+                                    "duration": 0,
+                                    "redraw": False,
+                                },
+                                "mode": "immediate",
+                                "transition": {
+                                    "duration": 0,
+                                },
+                            },
+                        ],
+                    },
+
+                ],
+            }
+        ],
+
+        sliders=[
+            {
+                "active": 0,
+                "x": 0.05,
+                "y": 1.06,
+                "len": 0.90,
+
+                "currentvalue": {
+                    "prefix": "🔥 SIMULATION STEP: ",
+                },
+
+                "steps": slider_steps,
+            }
+        ],
+    )
+
+    return fig
+
+
+# =========================================================
+# 1. 3D FOREST TERRAIN
+# =========================================================
+
+def create_3d_terrain(x, y, terrain, risk, grids):
 
     fig = go.Figure()
 
+    # Terrain surface
     fig.add_trace(
         go.Surface(
             x=x,
             y=y,
             z=terrain,
+
             surfacecolor=terrain,
             colorscale=TERRAIN_COLORS,
-            showscale=False,
-            opacity=1,
-            lighting=dict(
-                ambient=0.55,
-                diffuse=0.85,
-                roughness=0.85,
-                specular=0.25,
-                fresnel=0.15
-            ),
-            lightposition=dict(
-                x=100,
-                y=150,
-                z=200
-            ),
-            hovertemplate=(
-                "<b>🌲 FOREST TERRAIN</b><br>"
-                "X: %{x}<br>"
-                "Y: %{y}<br>"
-                "Elevation: %{z:.2f}"
-                "<extra></extra>"
-            ),
-            name="Forest Terrain"
+
+            showscale=True,
+
+            colorbar={
+                "title": "ELEVATION",
+            },
+
+            lighting={
+                "ambient": 0.45,
+                "diffuse": 0.9,
+                "roughness": 0.8,
+                "specular": 0.25,
+            },
+
+            contours={
+                "z": {
+                    "show": True,
+                    "usecolormap": True,
+                    "highlightcolor": "#d9fbe2",
+                    "width": 2,
+                }
+            },
+
+            name="Terrain",
         )
     )
 
-    rows, cols = np.where(risk >= 60)
+    # Illustrative tree markers
+    tree_rows = np.arange(2, 62, 4)
+    tree_cols = np.arange(2, 62, 4)
 
-    if len(rows):
+    tree_x, tree_y = np.meshgrid(tree_cols, tree_rows)
 
-        fig.add_trace(
-            go.Scatter3d(
-                x=cols,
-                y=rows,
-                z=terrain[rows, cols] + 5,
-                mode="markers",
-                marker=dict(
-                    size=3.5,
-                    color=risk[rows, cols],
-                    colorscale=RISK_COLORS,
-                    cmin=0,
-                    cmax=100,
-                    opacity=0.95,
-                    colorbar=dict(
-                        title=dict(
-                            text="RISK SCORE",
-                            font=dict(color="#eaffed")
-                        ),
-                        tickfont=dict(color="#c5dfce"),
-                        thickness=13,
-                        len=0.72,
-                        x=1.02
-                    )
-                ),
-                customdata=risk[rows, cols],
-                name="High Risk Cells",
-                hovertemplate=(
-                    "<b>⚠️ SIMULATED RISK ZONE</b><br>"
-                    "X: %{x}<br>"
-                    "Y: %{y}<br>"
-                    "Risk: %{customdata:.1f}/100"
-                    "<extra></extra>"
-                )
+    tree_x = tree_x.flatten()
+    tree_y = tree_y.flatten()
+
+    tree_z = terrain[
+        tree_y.astype(int),
+        tree_x.astype(int),
+    ]
+
+    fig.add_trace(
+        go.Scatter3d(
+            x=tree_x,
+            y=tree_y,
+            z=tree_z + 2,
+
+            mode="markers",
+
+            marker={
+                "size": 5,
+                "color": "#36b85b",
+                "opacity": 0.85,
+                "symbol": "diamond",
+            },
+
+            name="🌲 Illustrative Trees",
+            hoverinfo="skip",
+        )
+    )
+
+    # Static high-risk markers
+    risk_rows, risk_cols = np.where(risk >= 60)
+
+    fig.add_trace(
+        go.Scatter3d(
+            x=risk_cols,
+            y=risk_rows,
+            z=terrain[risk_rows, risk_cols] + 2,
+
+            mode="markers",
+
+            marker={
+                "size": 3,
+                "color": risk[risk_rows, risk_cols],
+                "colorscale": RISK_COLORS,
+                "cmin": 0,
+                "cmax": 100,
+                "opacity": 0.8,
+            },
+
+            name="⚠️ High Risk",
+        )
+    )
+
+    # Burning cells
+    fig.add_trace(
+        go.Scatter3d(
+            x=[],
+            y=[],
+            z=[],
+
+            mode="markers",
+
+            marker={
+                "size": 8,
+                "color": "#ff6b00",
+                "symbol": "circle",
+                "opacity": 1,
+                "line": {
+                    "color": "#ffdd55",
+                    "width": 2,
+                },
+            },
+
+            name="🔥 Burning",
+        )
+    )
+
+    # Burned cells
+    fig.add_trace(
+        go.Scatter3d(
+            x=[],
+            y=[],
+            z=[],
+
+            mode="markers",
+
+            marker={
+                "size": 4,
+                "color": "#777777",
+                "opacity": 0.8,
+            },
+
+            name="⬛ Burned",
+        )
+    )
+
+    # Only matching grids can be overlaid
+    aligned = get_aligned_grids(grids, terrain.shape)
+
+    frames = []
+
+    for index, item in enumerate(aligned):
+
+        bx, by, dx, dy = get_grid_points(item["grid"])
+
+        pulse_size = 8 if index % 2 == 0 else 11
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+
+                data=[
+                    go.Scatter3d(
+                        x=bx,
+                        y=by,
+                        z=terrain[by, bx] + 3,
+
+                        marker={
+                            "size": pulse_size,
+                        },
+                    ),
+
+                    go.Scatter3d(
+                        x=dx,
+                        y=dy,
+                        z=terrain[dy, dx] + 1,
+                    ),
+                ],
+
+                traces=[3, 4],
             )
         )
+
+    fig.frames = frames
 
     fig.update_layout(
-        height=620,
-        autosize=True,
+
+        title="🌲 FIRELINE | 3D FOREST DIGITAL TERRAIN",
+
+        height=700,
+
         template="plotly_dark",
+
         paper_bgcolor=BACKGROUND,
         plot_bgcolor=BACKGROUND,
-        margin=dict(l=0, r=15, t=25, b=0),
-        legend=dict(
-            orientation="h",
-            y=1.02,
-            x=0,
-            font=dict(color="#d9fbe2")
-        ),
-        scene=dict(
-            bgcolor=BACKGROUND,
-            xaxis_title="FOREST X",
-            yaxis_title="FOREST Y",
-            zaxis_title="ELEVATION",
-            aspectratio=dict(x=1, y=1, z=0.38),
-            camera=dict(
-                eye=dict(x=1.65, y=-1.75, z=1.35)
-            ),
-            xaxis=dict(
-                backgroundcolor=BACKGROUND,
-                gridcolor="#285b38",
-                zerolinecolor="#285b38",
-                tickfont=dict(color="#b8d8c1")
-            ),
-            yaxis=dict(
-                backgroundcolor=BACKGROUND,
-                gridcolor="#285b38",
-                zerolinecolor="#285b38",
-                tickfont=dict(color="#b8d8c1")
-            ),
-            zaxis=dict(
-                backgroundcolor=BACKGROUND,
-                gridcolor="#285b38",
-                zerolinecolor="#285b38",
-                tickfont=dict(color="#b8d8c1")
-            )
-        )
+
+        margin={
+            "l": 0,
+            "r": 20,
+            "t": 110,
+            "b": 0,
+        },
+
+        scene={
+
+            "bgcolor": BACKGROUND,
+
+            "xaxis_title": "FOREST X",
+            "yaxis_title": "FOREST Y",
+            "zaxis_title": "ELEVATION",
+
+            "aspectratio": {
+                "x": 1,
+                "y": 1,
+                "z": 0.45,
+            },
+
+            "camera": {
+                "eye": {
+                    "x": 1.65,
+                    "y": -1.75,
+                    "z": 1.4,
+                }
+            },
+        },
+
+        legend={
+            "orientation": "h",
+            "y": -0.05,
+        },
     )
+
+    add_animation_controls(fig, len(frames))
 
     return fig
 
 
-def create_risk_heatmap(risk):
+# =========================================================
+# 2. 2D ELEVATION MAP
+# =========================================================
 
-    fig = go.Figure(
+def create_2d_elevation(x, y, terrain, grids):
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Heatmap(
+            x=x[0],
+            y=y[:, 0],
+            z=terrain,
+
+            colorscale=TERRAIN_COLORS,
+
+            colorbar={
+                "title": "ELEVATION",
+            },
+
+            name="Elevation",
+        )
+    )
+
+    fig.add_trace(
+        go.Contour(
+            x=x[0],
+            y=y[:, 0],
+            z=terrain,
+
+            showscale=False,
+
+            contours={
+                "coloring": "none",
+                "showlabels": True,
+            },
+
+            line={
+                "color": "#e5f4c5",
+                "width": 1,
+            },
+
+            name="Elevation Contours",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+
+            mode="markers",
+
+            marker={
+                "color": "#ff6b00",
+                "size": 9,
+                "symbol": "circle",
+                "line": {
+                    "color": "#ffdd55",
+                    "width": 2,
+                },
+            },
+
+            name="🔥 Burning",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+
+            mode="markers",
+
+            marker={
+                "color": "#777777",
+                "size": 5,
+            },
+
+            name="⬛ Burned",
+        )
+    )
+
+    aligned = get_aligned_grids(grids, terrain.shape)
+
+    frames = []
+
+    for index, item in enumerate(aligned):
+
+        bx, by, dx, dy = get_grid_points(item["grid"])
+
+        pulse_size = 9 if index % 2 == 0 else 12
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+
+                data=[
+                    go.Scatter(
+                        x=bx,
+                        y=by,
+
+                        marker={
+                            "size": pulse_size,
+                        },
+                    ),
+
+                    go.Scatter(
+                        x=dx,
+                        y=dy,
+                    ),
+                ],
+
+                traces=[2, 3],
+            )
+        )
+
+    fig.frames = frames
+
+    fig.update_layout(
+
+        title="🏞️ 2D TERRAIN ELEVATION",
+
+        height=580,
+
+        template="plotly_dark",
+
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+
+        xaxis_title="FOREST X",
+        yaxis_title="FOREST Y",
+
+        yaxis={
+            "autorange": "reversed",
+            "scaleanchor": "x",
+            "scaleratio": 1,
+        },
+
+        margin={
+            "l": 35,
+            "r": 20,
+            "t": 110,
+            "b": 35,
+        },
+    )
+
+    add_animation_controls(fig, len(frames))
+
+    return fig
+
+
+# =========================================================
+# 3. 2D RISK HEATMAP
+# =========================================================
+
+def create_risk_heatmap(risk, grids):
+
+    fig = go.Figure()
+
+    fig.add_trace(
         go.Heatmap(
             z=risk,
+
             x=np.arange(64),
             y=np.arange(64),
+
             colorscale=RISK_COLORS,
+
             zmin=0,
             zmax=100,
-            colorbar=dict(
-                title="RISK SCORE",
-                tickfont=dict(color="#d9fbe2")
-            ),
-            hovertemplate=(
-                "<b>🌲 FOREST CELL</b><br>"
-                "X: %{x}<br>"
-                "Y: %{y}<br>"
-                "Risk: %{z:.1f}/100"
-                "<extra></extra>"
+
+            colorbar={
+                "title": "RISK SCORE",
+            },
+
+            name="Risk",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+
+            mode="markers",
+
+            marker={
+                "color": "#ff6b00",
+                "size": 9,
+                "symbol": "circle",
+                "line": {
+                    "color": "#ffdd55",
+                    "width": 2,
+                },
+            },
+
+            name="🔥 Burning",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=[],
+            y=[],
+
+            mode="markers",
+
+            marker={
+                "color": "#777777",
+                "size": 5,
+            },
+
+            name="⬛ Burned",
+        )
+    )
+
+    aligned = get_aligned_grids(grids, risk.shape)
+
+    frames = []
+
+    for index, item in enumerate(aligned):
+
+        bx, by, dx, dy = get_grid_points(item["grid"])
+
+        pulse_size = 9 if index % 2 == 0 else 12
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+
+                data=[
+                    go.Scatter(
+                        x=bx,
+                        y=by,
+
+                        marker={
+                            "size": pulse_size,
+                        },
+                    ),
+
+                    go.Scatter(
+                        x=dx,
+                        y=dy,
+                    ),
+                ],
+
+                traces=[1, 2],
             )
         )
-    )
+
+    fig.frames = frames
 
     fig.update_layout(
-        height=540,
+
+        title="🔥 2D FOREST RISK HEATMAP",
+
+        height=580,
+
         template="plotly_dark",
+
         paper_bgcolor=BACKGROUND,
         plot_bgcolor=BACKGROUND,
-        margin=dict(l=35, r=15, t=20, b=35),
-        xaxis_title="FOREST X COORDINATE",
-        yaxis_title="FOREST Y COORDINATE",
-        xaxis=dict(
-            gridcolor="#285b38",
-            dtick=8,
-            tickfont=dict(color="#c5dfce")
-        ),
-        yaxis=dict(
-            gridcolor="#285b38",
-            dtick=8,
-            autorange="reversed",
-            scaleanchor="x",
-            scaleratio=1,
-            tickfont=dict(color="#c5dfce")
-        )
+
+        xaxis_title="FOREST X",
+        yaxis_title="FOREST Y",
+
+        yaxis={
+            "autorange": "reversed",
+            "scaleanchor": "x",
+            "scaleratio": 1,
+        },
+
+        margin={
+            "l": 35,
+            "r": 20,
+            "t": 110,
+            "b": 35,
+        },
     )
+
+    add_animation_controls(fig, len(frames))
 
     return fig
 
 
+# =========================================================
+# 4. PS1 SIMULATION GRID
+# =========================================================
 
-def create_simulation_heatmap(grid, step):
-    """Display the abstract PS1 simulation grid."""
-    fig = go.Figure(
-        data=go.Heatmap(
-            z=grid,
-            colorscale=[
-                [0.00, "#174D32"],
-                [0.33, "#174D32"],
-                [0.34, "#FF9D36"],
-                [0.66, "#FF9D36"],
-                [0.67, "#626B78"],
-                [1.00, "#626B78"]
-            ],
+def create_simulation_grid(grids):
+
+    fig = go.Figure()
+
+    if grids:
+        first_grid = grids[0]["grid"]
+    else:
+        first_grid = np.zeros((64, 64), dtype=int)
+
+    fig.add_trace(
+        go.Heatmap(
+            z=first_grid,
+
+            colorscale=FIRE_COLORS,
+
             zmin=0,
             zmax=2,
+
             showscale=False,
-            hovertemplate="Row: %{y}<br>Column: %{x}<br>State: %{z}<extra></extra>"
+
+            hovertemplate=(
+                "Row: %{y}<br>"
+                "Column: %{x}<br>"
+                "State: %{z}"
+                "<extra></extra>"
+            ),
+
+            name="Simulation Grid",
         )
     )
 
+    frames = []
+
+    for index, item in enumerate(grids):
+
+        frames.append(
+            go.Frame(
+                name=str(index),
+
+                data=[
+                    go.Heatmap(
+                        z=item["grid"],
+
+                        colorscale=FIRE_COLORS,
+
+                        zmin=0,
+                        zmax=2,
+
+                        showscale=False,
+                    )
+                ],
+
+                traces=[0],
+            )
+        )
+
+    fig.frames = frames
+
     fig.update_layout(
-        title=f"PS1 Simulation Grid — Step {step}",
-        height=550,
-        margin=dict(l=10, r=10, t=55, b=10),
-        xaxis_title="Grid Column",
-        yaxis_title="Grid Row",
-        template="plotly_dark"
+
+        title="🚒 PS1 FIRE SPREAD SIMULATION",
+
+        height=580,
+
+        template="plotly_dark",
+
+        paper_bgcolor=BACKGROUND,
+        plot_bgcolor=BACKGROUND,
+
+        xaxis_title="GRID COLUMN",
+        yaxis_title="GRID ROW",
+
+        yaxis={
+            "autorange": "reversed",
+        },
+
+        margin={
+            "l": 25,
+            "r": 20,
+            "t": 110,
+            "b": 35,
+        },
     )
 
+    add_animation_controls(fig, len(frames))
+
     return fig
+
+
+# =========================================================
+# MAIN FOREST VISUALIZATION
+# =========================================================
 
 def render_forest_map():
 
-    st.markdown("### 🌲 3D FOREST DIGITAL TERRAIN")
+    st.markdown("### 🌲 FIRELINE FOREST DIGITAL TWIN")
 
     st.caption(
-        "🌳 64 × 64 GRID  |  🛰️ BACKEND FOREST DATA  |  "
-        "🔥 SIMULATED RISK VISUALIZATION"
+        "🛰️ 64 x 64 GRID | 🏞️ TERRAIN | 🔥 RISK "
+        "| 🚒 PS1 FIRE SIMULATION"
     )
 
     x, y, terrain, risk = load_forest_data()
 
+    # Risk distribution
     low = int(np.sum(risk < 40))
     moderate = int(np.sum((risk >= 40) & (risk < 60)))
     high = int(np.sum((risk >= 60) & (risk < 80)))
@@ -304,114 +886,125 @@ def render_forest_map():
 
     c1, c2, c3, c4 = st.columns(4)
 
-    c1.metric("🟢 LOW", f"{low:,}")
+    c1.metric("🟢 LOW RISK", f"{low:,}")
     c2.metric("🟡 MODERATE", f"{moderate:,}")
-    c3.metric("🟠 HIGH", f"{high:,}")
-    c4.metric("🔴 CRITICAL", f"{critical:,}")
+    c3.metric("🟠 HIGH RISK", f"{high:,}")
+    c4.metric("🔴 CRITICAL RISK", f"{critical:,}")
 
-    st.markdown("""
-    <div style="
-        display:flex;
-        flex-wrap:wrap;
-        gap:16px;
-        padding:13px;
-        background:#102719;
-        border:1px solid #34764a;
-        border-radius:12px;
-        margin:12px 0;
-        color:#edfff1;
-        font-size:13px;
-    ">
-        <span>🟢 LOW: 0–39</span>
-        <span>🟡 MODERATE: 40–59</span>
-        <span>🟠 HIGH: 60–79</span>
-        <span>🔴 CRITICAL: 80–100</span>
-    </div>
-    """, unsafe_allow_html=True)
+    grids = get_ps1_grids()
 
-    terrain_tab, risk_tab, simulation_tab = st.tabs([
-        "🌄 3D GREEN TERRAIN",
-        "🗺️ 2D RISK HEATMAP",
-        "🔥 PS1 SIMULATION GRID"
+    if grids:
+
+        st.success(
+            f"🔥 {len(grids)} PS1 simulation snapshots available. "
+            "Use PLAY FIRE to view the animation."
+        )
+
+    else:
+
+        st.info(
+            "Run the PS1 mission to load fire animation snapshots."
+        )
+
+    # Four visualization tabs
+    tabs = st.tabs([
+        "🌲 3D FOREST TERRAIN",
+        "🏞️ 2D ELEVATION MAP",
+        "🔥 2D RISK HEATMAP",
+        "🚒 PS1 SIMULATION GRID",
     ])
 
-    with terrain_tab:
+    # TAB 1: 3D TERRAIN
+    with tabs[0]:
 
-        terrain_fig = create_terrain_chart(
-            x, y, terrain, risk
+        st.caption(
+            "Explore the 3D terrain using rotation and zoom. "
+            "Fire markers appear when matching PS1 snapshots are available."
         )
 
         st.plotly_chart(
-            terrain_fig,
-            use_container_width=True,
+            create_3d_terrain(x, y, terrain, risk, grids),
+
+            width="stretch",
+
             config={
                 "scrollZoom": True,
                 "displayModeBar": True,
-                "responsive": True
-            }
+                "responsive": True,
+            },
         )
 
-    with risk_tab:
+    # TAB 2: ELEVATION MAP
+    with tabs[1]:
 
-        heatmap_fig = create_risk_heatmap(risk)
+        st.caption(
+            "Elevation shading, contour lines and animated fire overlay."
+        )
 
         st.plotly_chart(
-            heatmap_fig,
-            use_container_width=True,
+            create_2d_elevation(x, y, terrain, grids),
+
+            width="stretch",
+
             config={
                 "scrollZoom": True,
                 "displayModeBar": True,
-                "responsive": True
-            }
+                "responsive": True,
+            },
         )
 
+    # TAB 3: RISK HEATMAP
+    with tabs[2]:
+
+        st.caption(
+            "🟢 Green = Low | 🟡 Yellow = Moderate | "
+            "🟠 Orange = High | 🔴 Red = Critical"
+        )
+
+        st.plotly_chart(
+            create_risk_heatmap(risk, grids),
+
+            width="stretch",
+
+            config={
+                "scrollZoom": True,
+                "displayModeBar": True,
+                "responsive": True,
+            },
+        )
+
+    # TAB 4: PS1 SIMULATION
+    with tabs[3]:
+
+        st.caption(
+            "🟩 Unburned | 🟧 Burning | ⬛ Burned"
+        )
+
+        if grids:
+
+            st.plotly_chart(
+                create_simulation_grid(grids),
+
+                width="stretch",
+
+                config={
+                    "scrollZoom": True,
+                    "displayModeBar": True,
+                    "responsive": True,
+                },
+            )
+
+        else:
+
+            st.warning(
+                "No PS1 grid snapshots found. Run the PS1 mission first."
+            )
+
+    # FOOTER
     st.caption(
-        "⚠️ Forest terrain and risk values are synthetic "
-        "backend-generated data. They do not represent "
-        "real fires or geographic locations."
+        "ℹ️ Educational visualization using synthetic backend data. "
+        "Tree markers are illustrative, not measured tree locations. "
+        "This is not a real geographic or emergency-response system."
     )
 
-    with simulation_tab:
-        ps1_results = st.session_state.get("ps1_results", [])
-
-        if not ps1_results:
-            st.info("Run the PS1 mission from the Simulation Controls to view the simulation grid.")
-        else:
-            valid_steps = [
-                item for item in ps1_results
-                if isinstance(item, dict) and "grid" in item
-            ]
-
-            if not valid_steps:
-                st.warning("Grid snapshots are unavailable. Run the PS1 mission again.")
-            else:
-                selected_step = st.slider(
-                    "Select simulation step",
-                    min_value=0,
-                    max_value=len(valid_steps) - 1,
-                    value=len(valid_steps) - 1,
-                    key="ps1_grid_step"
-                )
-
-                selected_result = valid_steps[selected_step]
-                grid = selected_result["grid"]
-
-                st.caption(
-                    "Abstract educational simulation — "
-                    "not a real-world wildfire map."
-                )
-
-                st.plotly_chart(
-                    create_simulation_heatmap(
-                        grid,
-                        selected_result.get("step", selected_step + 1)
-                    ),
-                    use_container_width=True
-                )
-
-                st.markdown(
-                    "**Grid legend:** 🟩 Unburned | 🟧 Burning | ⬛ Burned"
-                )
-
     return risk
-

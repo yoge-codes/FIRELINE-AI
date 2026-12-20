@@ -1,4 +1,5 @@
-﻿import streamlit as st
+﻿
+import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -9,7 +10,7 @@ from backend.strategy_comparison import run_baseline, run_adapted
 def render_simulation_panel(settings):
 
     st.markdown("---")
-    st.markdown("## ?? PS1 MISSION MONITOR")
+    st.markdown("## PS1 MISSION MONITOR")
     st.caption("THE WIND SHIFT | Synthetic educational simulation")
 
     st.info(
@@ -18,6 +19,7 @@ def render_simulation_panel(settings):
         "real-world emergency-response decisions."
     )
 
+    # Initialize session state
     if "ps1_results" not in st.session_state:
         st.session_state.ps1_results = None
 
@@ -33,6 +35,7 @@ def render_simulation_panel(settings):
     if "ps1_environment" not in st.session_state:
         st.session_state.ps1_environment = None
 
+    # Read current environmental settings
     temperature = settings["temperature"]
     humidity = settings["humidity"]
     wind_speed = settings["wind_speed"]
@@ -56,12 +59,13 @@ def render_simulation_panel(settings):
 
     with col2:
         run_button = st.button(
-            "â–¶ RUN PS1 MISSION",
-            use_container_width=True,
+            "RUN PS1 MISSION",
+            width="stretch",
             type="primary",
             key="main_run_ps1",
         ) or st.session_state.pop("ps1_run_requested", False)
 
+    # Run mission
     if run_button:
         st.session_state["fireline_status"] = "Running"
 
@@ -100,6 +104,7 @@ def render_simulation_panel(settings):
 
             st.session_state["fireline_status"] = "Completed"
             st.session_state.pop("ps1_grid_step", None)
+
             st.success("PS1 mission and comparison completed.")
             st.rerun()
 
@@ -114,17 +119,19 @@ def render_simulation_panel(settings):
         st.warning("Press RUN PS1 MISSION to start.")
         return
 
+    # Final simulation data
     final_result = results[-1]
     fire = final_result["fire"]
     risk = final_result["risk"]
 
     mission_environment = st.session_state.ps1_environment or environment
 
+    # Starting environment
     st.markdown("### MISSION STARTING ENVIRONMENT")
 
     e1, e2, e3, e4 = st.columns(4)
 
-    e1.metric("Temperature", f'{mission_environment["temperature"]} Â°C')
+    e1.metric("Temperature", f'{mission_environment["temperature"]} C')
     e2.metric("Humidity", f'{mission_environment["humidity"]}%')
     e3.metric("Wind Speed", f'{mission_environment["wind_speed"]} km/h')
     e4.metric("Wind Direction", mission_environment["wind_direction"])
@@ -133,6 +140,7 @@ def render_simulation_panel(settings):
         "These are the settings captured when RUN PS1 MISSION was pressed."
     )
 
+    # Final status
     st.markdown("### FINAL SIMULATION STATUS")
 
     c1, c2, c3, c4 = st.columns(4)
@@ -142,6 +150,7 @@ def render_simulation_panel(settings):
     c3.metric("Burning Cells", fire["burning_cells"])
     c4.metric("Fire Fronts", fire["fire_fronts"])
 
+    # Final environmental conditions
     st.markdown("### FINAL ENVIRONMENTAL CONDITIONS")
 
     c1, c2, c3 = st.columns(3)
@@ -150,6 +159,7 @@ def render_simulation_panel(settings):
     c2.metric("Wind Speed", f'{final_result["wind_speed"]} km/h')
     c3.metric("Average Risk", risk["average_risk"])
 
+    # Simulation progression chart
     st.markdown("### SIMULATION PROGRESSION")
 
     chart_df = pd.DataFrame({
@@ -166,7 +176,7 @@ def render_simulation_panel(settings):
     }).set_index("Step")
 
     fig = go.Figure()
-    
+
     for column in chart_df.columns:
         fig.add_trace(
             go.Scatter(
@@ -176,7 +186,7 @@ def render_simulation_panel(settings):
                 name=column
             )
         )
-    
+
     fig.update_layout(
         title="Simulation Progression",
         xaxis_title="Simulation Step",
@@ -185,9 +195,10 @@ def render_simulation_panel(settings):
         height=380,
         template="plotly_dark"
     )
-    
-    st.plotly_chart(fig, use_container_width=True)
 
+    st.plotly_chart(fig, width="stretch")
+
+    # Event timeline
     st.markdown("### EVENT TIMELINE")
 
     event_descriptions = {
@@ -215,10 +226,11 @@ def render_simulation_panel(settings):
 
         st.dataframe(
             pd.DataFrame(event_rows),
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
+    # Resource allocation
     st.markdown("### RESOURCE ALLOCATION")
 
     allocation_data = st.session_state.ps1_allocations or {}
@@ -239,7 +251,7 @@ def render_simulation_panel(settings):
 
         st.dataframe(
             allocation_df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -260,6 +272,7 @@ def render_simulation_panel(settings):
     if failed_units:
         st.warning("Failed units: " + ", ".join(failed_units))
 
+    # Final risk summary
     st.markdown("### FINAL RISK SUMMARY")
 
     risk_cols = st.columns(4)
@@ -279,10 +292,11 @@ def render_simulation_panel(settings):
 
     st.dataframe(
         risk_table,
-        use_container_width=True,
+        width="stretch",
         hide_index=True
     )
 
+    # Baseline vs adapted comparison
     st.markdown("### BASELINE VS ADAPTED SCENARIO")
 
     comparison = st.session_state.ps1_comparison
@@ -322,13 +336,13 @@ def render_simulation_panel(settings):
 
         st.dataframe(
             comparison_df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
         st.caption(
             f'Both strategies started with: '
-            f'{mission_environment["temperature"]} Â°C | '
+            f'{mission_environment["temperature"]} C | '
             f'{mission_environment["humidity"]}% humidity | '
             f'{mission_environment["wind_direction"]} '
             f'{mission_environment["wind_speed"]} km/h.'
@@ -368,7 +382,3 @@ def render_simulation_panel(settings):
         "assignments are synthetic model outputs. Resource assignments "
         "do not modify fire spread or establish containment effectiveness."
     )
-
-
-
-

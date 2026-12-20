@@ -7,27 +7,23 @@ from frontend.controls import render_controls
 from frontend.map_view import render_forest_map
 from frontend.analytics import render_analytics
 from frontend.simulation_panel import render_simulation_panel
-
 from backend.simulation_manager import get_forest_data
+from config import GRID_SIZE, TOTAL_CELLS
 
 
-# ==================================================
-# PAGE CONFIGURATION
-# ==================================================
-
-# ==================================================
-# CUSTOM CSS
-# ==================================================
+# ==========================================================
+# FIRELINE 2.0 - NEXORA COMMAND CENTER
+# ==========================================================
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 
 .stApp {
     background:
-        radial-gradient(circle at 15% 5%, #12351e 0%, transparent 30%),
-        linear-gradient(135deg, #06110b, #091a10 55%, #06100b);
-    color: #e8f5ec;
+        radial-gradient(circle at 10% 0%, #173d24 0%, transparent 30%),
+        linear-gradient(135deg, #06100a, #0b1b11 55%, #06100b);
+    color: #e9f5ed;
     font-family: 'Inter', sans-serif;
 }
 
@@ -36,85 +32,89 @@ header[data-testid="stHeader"] {
 }
 
 section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0b2113, #07130c);
-    border-right: 1px solid #1c5930;
+    background: linear-gradient(180deg, #0c2114, #07120b);
+    border-right: 1px solid #28583a;
+}
+
+/* SIDEBAR TEXT VISIBILITY */
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] .stMarkdown,
+section[data-testid="stSidebar"] .stMarkdown p,
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+    color: #FFFFFF !important;
+}
+
+.block-container {
+    max-width: 1600px;
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
 }
 
 h1, h2, h3 {
-    color: #e8f5ec !important;
+    color: #e9f5ed !important;
 }
 
 .hero {
-    padding: 28px 30px;
-    border: 1px solid #246b3c;
-    border-radius: 18px;
-    background: linear-gradient(115deg, #102e1b, #0b1d12 65%, #172b16);
-    box-shadow: 0 0 28px rgba(44, 210, 99, 0.10);
-    margin-bottom: 22px;
+    padding: 35px;
+    border: 1px solid #32784a;
+    border-radius: 20px;
+    background: linear-gradient(115deg, #143b23, #0b1d12 65%, #1b321c);
+    box-shadow: 0 10px 35px rgba(0,0,0,.25);
+    margin-bottom: 25px;
 }
 
 .hero-title {
     font-family: 'Orbitron', sans-serif;
-    font-size: clamp(30px, 4vw, 48px);
+    font-size: clamp(32px, 5vw, 54px);
     font-weight: 800;
     letter-spacing: 4px;
-    color: #55f28b;
-    margin: 0;
+    color: #55ed8a;
 }
 
 .hero-subtitle {
-    color: #a8c9b2;
+    color: #b7d6c0;
     letter-spacing: 2px;
     font-size: 12px;
-    margin-top: 8px;
+    margin-top: 10px;
 }
 
-.status-online {
+.hero-status {
     display: inline-block;
-    color: #58f28c;
+    color: #65f397;
     border: 1px solid #25894a;
     background: #10351e;
-    padding: 7px 13px;
+    padding: 9px 16px;
     border-radius: 30px;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 1px;
-}
-
-.live-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    background: #4cff88;
-    border-radius: 50%;
-    margin-right: 7px;
-    box-shadow: 0 0 10px #4cff88;
+    margin-top: 20px;
 }
 
 .section-label {
     color: #67e994;
     font-family: 'Orbitron', sans-serif;
     font-size: 13px;
-    letter-spacing: 2px;
-    border-bottom: 1px solid #214d30;
+    letter-spacing: 1.5px;
+    border-bottom: 1px solid #28583a;
     padding-bottom: 10px;
-    margin: 22px 0 15px 0;
+    margin: 30px 0 18px 0;
 }
 
 div[data-testid="stMetric"] {
-    background: linear-gradient(145deg, #10271a, #0a1910);
-    border: 1px solid #245438;
-    border-radius: 13px;
-    padding: 16px;
-    box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+    background: linear-gradient(145deg, #142d1d, #0a1910);
+    border: 1px solid #28583a;
+    border-radius: 14px;
+    padding: 17px;
 }
 
 div[data-testid="stMetricLabel"] {
-    color: #9bbba5;
+    color: #9bb9a4;
 }
 
 div[data-testid="stMetricValue"] {
-    color: #62ed91;
+    color: #55ed8a;
 }
 
 div[data-testid="stButton"] button {
@@ -127,12 +127,7 @@ div[data-testid="stButton"] button {
 
 div[data-testid="stButton"] button:hover {
     background: linear-gradient(90deg, #219c4e, #35d875);
-    border-color: #8affad;
     color: white;
-}
-
-div[data-testid="stAlert"] {
-    border-radius: 10px;
 }
 
 .footer {
@@ -140,23 +135,15 @@ div[data-testid="stAlert"] {
     color: #789783;
     font-size: 11px;
     letter-spacing: 1px;
-    padding: 24px 0 8px 0;
-}
-
-div[data-testid="stTabs"] button {
-    color: #b9d7c1;
-}
-
-div[data-testid="stTabs"] button[aria-selected="true"] {
-    color: #5cf08e;
+    padding: 30px 0 10px 0;
 }
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==================================================
+# ==========================================================
 # SIDEBAR CONTROLS
-# ==================================================
+# ==========================================================
 
 settings = render_controls()
 
@@ -167,96 +154,96 @@ wind_direction = settings["wind_direction"]
 status = settings["status"]
 
 
-# ==================================================
+# ==========================================================
 # HEADER
-# ==================================================
+# ==========================================================
 
-st.html("""
+st.markdown("""
 <div class="hero">
-    <div class="hero-title">🔥 FIRELINE</div>
-
+    <div class="hero-title">FIRELINE 2.0</div>
     <div class="hero-subtitle">
-        WILDFIRE SIMULATION &amp;
-        RESPONSE INTELLIGENCE
+        WILDFIRE SIMULATION & RESPONSE INTELLIGENCE
     </div>
-
-    <br>
-
-    <span class="status-online">
-        <span class="live-dot"></span>
-        COMMAND CENTER ONLINE
-    </span>
+    <div class="hero-status">
+        ● COMMAND CENTER ACTIVE
+    </div>
+    <p style="color:#9fbea8; margin-top:20px;">
+        NEXORA | KNOWLEDGE INSTITUTE OF TECHNOLOGY
+    </p>
+    <p style="color:#9fbea8; font-size:12px;">
+        SYNTHETIC SIMULATION ENVIRONMENT
+    </p>
 </div>
-""")
+""", unsafe_allow_html=True)
 
 
-# ==================================================
+# ==========================================================
 # SYSTEM OVERVIEW
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">🛰️ SYSTEM OVERVIEW</div>',
+    '<div class="section-label">SYSTEM OVERVIEW</div>',
     unsafe_allow_html=True
 )
 
-status_col1, status_col2, status_col3 = st.columns(3)
+c1, c2, c3 = st.columns(3)
 
-with status_col1:
-    st.metric("🟢 SYSTEM STATUS", "ONLINE")
+with c1:
+    st.metric("APPLICATION", "ACTIVE")
 
-with status_col2:
-    st.metric("🌲 FOREST GRID", "64 × 64")
+with c2:
+    st.metric("FOREST GRID", f"{GRID_SIZE} × {GRID_SIZE}")
 
-with status_col3:
-    st.metric("📡 TOTAL CELLS", "4,096")
+with c3:
+    st.metric("TOTAL GRID CELLS", f"{TOTAL_CELLS:,}")
 
 
-# ==================================================
+# ==========================================================
 # ENVIRONMENTAL CONDITIONS
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">🌦️ ENVIRONMENTAL CONDITIONS</div>',
+    '<div class="section-label">ENVIRONMENTAL CONDITIONS</div>',
     unsafe_allow_html=True
 )
 
-env1, env2, env3, env4 = st.columns(4)
+e1, e2, e3, e4 = st.columns(4)
 
-with env1:
-    st.metric("🌡️ TEMPERATURE", f"{temperature} °C")
+with e1:
+    st.metric("TEMPERATURE", f"{temperature} °C")
 
-with env2:
-    st.metric("💧 HUMIDITY", f"{humidity}%")
+with e2:
+    st.metric("HUMIDITY", f"{humidity}%")
 
-with env3:
-    st.metric("💨 WIND SPEED", f"{wind_speed} km/h")
+with e3:
+    st.metric("WIND SPEED", f"{wind_speed} km/h")
 
-with env4:
-    st.metric("🧭 WIND DIRECTION", wind_direction)
+with e4:
+    st.metric("WIND DIRECTION", str(wind_direction))
 
 
-# ==================================================
+# ==========================================================
 # FOREST INTELLIGENCE MAP
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">🗺️ FOREST INTELLIGENCE MAP</div>',
+    '<div class="section-label">FOREST INTELLIGENCE MAP</div>',
     unsafe_allow_html=True
 )
 
-# Current map function accepts no positional arguments.
+st.caption(
+    "Static generated forest dataset. "
+    "This map is separate from the PS1 mission simulation."
+)
+
 render_forest_map()
 
 
-# ==================================================
-# EXTRACT FOREST RISK DATA
-# ==================================================
+# ==========================================================
+# RISK DATA EXTRACTION
+# ==========================================================
 
 def extract_risk_grid(data):
-    """
-    Extract risk values from the backend forest dataset
-    and convert them into a 64 x 64 NumPy array.
-    """
 
     if isinstance(data, pd.DataFrame):
 
@@ -267,10 +254,7 @@ def extract_risk_grid(data):
             values = data["risk"].to_numpy()
 
         else:
-            raise ValueError(
-                "Risk column not found. Available columns: "
-                f"{list(data.columns)}"
-            )
+            raise ValueError("Risk column not found.")
 
     elif isinstance(data, dict):
 
@@ -284,32 +268,27 @@ def extract_risk_grid(data):
             return extract_risk_grid(data["forest_data"])
 
         else:
-            raise ValueError(
-                "Risk data not found in dictionary. "
-                f"Available keys: {list(data.keys())}"
-            )
+            raise ValueError("Risk data not found.")
 
     else:
         values = data
 
     risk_array = np.asarray(values, dtype=float)
 
-    if risk_array.size == 4096:
-        risk_array = risk_array.reshape(64, 64)
+    if risk_array.size == TOTAL_CELLS:
+        risk_array = risk_array.reshape(GRID_SIZE, GRID_SIZE)
 
-    if risk_array.shape != (64, 64):
+    if risk_array.shape != (GRID_SIZE, GRID_SIZE):
         raise ValueError(
-            f"Unexpected risk data shape: {risk_array.shape}. "
-            "Expected 64 x 64 or 4096 values."
+            f"Unexpected risk data shape: {risk_array.shape}"
         )
 
     if not np.isfinite(risk_array).all():
-        raise ValueError("Risk data contains invalid numeric values.")
+        raise ValueError("Risk data contains invalid values.")
 
     return np.clip(risk_array, 0, 100)
 
 
-# Get actual backend-generated forest data.
 forest_data = get_forest_data()
 
 try:
@@ -320,12 +299,12 @@ except (ValueError, TypeError, KeyError) as error:
     st.stop()
 
 
-# ==================================================
+# ==========================================================
 # THREAT INTELLIGENCE
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">🚨 THREAT INTELLIGENCE</div>',
+    '<div class="section-label">FOREST THREAT INTELLIGENCE</div>',
     unsafe_allow_html=True
 )
 
@@ -337,45 +316,42 @@ critical = int((risk >= 80).sum())
 m1, m2, m3, m4 = st.columns(4)
 
 with m1:
-    st.metric("🟢 LOW RISK", f"{low:,}")
+    st.metric("LOW RISK", f"{low:,}")
 
 with m2:
-    st.metric("🟡 MODERATE RISK", f"{moderate:,}")
+    st.metric("MODERATE RISK", f"{moderate:,}")
 
 with m3:
-    st.metric("🟠 HIGH RISK", f"{high:,}")
+    st.metric("HIGH RISK", f"{high:,}")
 
 with m4:
-    st.metric("🔴 CRITICAL RISK", f"{critical:,}")
-
+    st.metric("CRITICAL RISK", f"{critical:,}")
 
 total_high = high + critical
 average_risk = float(risk.mean())
 
-st.markdown("---")
+s1, s2 = st.columns(2)
 
-summary1, summary2 = st.columns(2)
-
-with summary1:
+with s1:
     st.metric(
-        "⚠️ HIGH / CRITICAL CELLS",
+        "HIGH / CRITICAL CELLS",
         f"{total_high:,}",
-        f"{(total_high / 4096) * 100:.1f}% of forest grid"
+        f"{(total_high / TOTAL_CELLS) * 100:.1f}% of grid"
     )
 
-with summary2:
+with s2:
     st.metric(
-        "📊 AVERAGE RISK SCORE",
+        "AVERAGE FOREST RISK SCORE",
         f"{average_risk:.1f}/100"
     )
 
 
-# ==================================================
+# ==========================================================
 # ANALYTICS
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">📈 ANALYTICS & INSIGHTS</div>',
+    '<div class="section-label">ANALYTICS & INSIGHTS</div>',
     unsafe_allow_html=True
 )
 
@@ -387,67 +363,62 @@ render_analytics(
 )
 
 
-# ==================================================
+# ==========================================================
 # RESPONSE INTELLIGENCE
-# ==================================================
+# ==========================================================
 
 st.markdown(
-    '<div class="section-label">🚒 RESPONSE INTELLIGENCE</div>',
+    '<div class="section-label">RESPONSE INTELLIGENCE</div>',
     unsafe_allow_html=True
 )
 
-response1, response2, response3 = st.columns(3)
+r1, r2 = st.columns(2)
 
-with response1:
-    st.metric(
-        "🚒 RESPONSE UNITS",
-        "3",
-        "Prototype units"
-    )
+with r1:
+    st.metric("PROTOTYPE RESPONSE UNITS", "3")
 
-with response2:
-    st.metric(
-        "🎯 PRIORITY ZONES",
-        f"{critical + high:,}",
-        "High / Critical cells"
-    )
-
-with response3:
-    st.metric(
-        "🧠 SIMULATION CONTROL",
-        str(status).upper()
-    )
+with r2:
+    st.metric("SIMULATION CONTROL", str(status).upper())
 
 
-# ==================================================
-# DISCLAIMER
-# ==================================================
+# ==========================================================
+# PS1 MISSION SIMULATION
+# ==========================================================
 
-st.info(
-    "ℹ️ FIRELINE currently uses synthetic environmental "
-    "and forest data. The dashboard visualizes simulated "
-    "wildfire risk. It is not a real-world wildfire detection "
-    "or emergency-response system."
+st.markdown(
+    '<div class="section-label">PS1 MISSION SIMULATION</div>',
+    unsafe_allow_html=True
 )
 
-
-# ==================================================
-# SIMULATION PANEL
-# ==================================================
+st.caption(
+    "PS1 uses a separate synthetic simulation engine. "
+    "Its changing grid is displayed in the mission panel."
+)
 
 render_simulation_panel(settings)
 
 
-# ==================================================
-# FOOTER
-# ==================================================
+# ==========================================================
+# DISCLAIMER
+# ==========================================================
 
-st.html("""
+st.info(
+    "FIRELINE 2.0 is an educational prototype using synthetic "
+    "forest and environmental data. It is not a real-world "
+    "wildfire detection, forecasting, or emergency-response system."
+)
+
+
+# ==========================================================
+# FOOTER
+# ==========================================================
+
+st.markdown("""
 <div class="footer">
-    FIRELINE • AUTONOMOUS WILDFIRE INTELLIGENCE
-    • OOTY HACKS 2026
+    FIRELINE 2.0 | NEXORA | OOTY HACKS 2026
     <br><br>
     SYNTHETIC SIMULATION ENVIRONMENT
-    • NOT FOR REAL-WORLD FIRE RESPONSE
+    <br>
+    NOT FOR REAL-WORLD FIRE RESPONSE
 </div>
-""")
+""", unsafe_allow_html=True)

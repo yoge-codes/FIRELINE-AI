@@ -38,11 +38,18 @@ FIRE_COLORS = [
     [1.00, "#626B78"],
 ]
 
+CHART_CONFIG = {
+    "scrollZoom": True,
+    "displayModeBar": True,
+    "responsive": True,
+}
+
 
 # =========================================================
 # LOAD AND VALIDATE FOREST DATA
 # =========================================================
 
+@st.cache_data(show_spinner=False)
 def load_forest_data():
 
     forest = get_forest_data()
@@ -67,6 +74,7 @@ def load_forest_data():
         ("Elevation", terrain),
         ("Risk", risk),
     ]:
+
         if array.shape != expected:
             raise ValueError(
                 f"{name} must have shape {expected}, "
@@ -163,13 +171,13 @@ def add_animation_controls(fig, frame_count):
             "args": [
                 [str(index)],
                 {
+                    "mode": "immediate",
                     "frame": {
-                        "duration": 450,
+                        "duration": 0,
                         "redraw": True,
                     },
-                    "mode": "immediate",
                     "transition": {
-                        "duration": 150,
+                        "duration": 0,
                     },
                 },
             ],
@@ -195,13 +203,14 @@ def add_animation_controls(fig, frame_count):
                         "args": [
                             None,
                             {
+                                "mode": "immediate",
+                                "fromcurrent": True,
                                 "frame": {
-                                    "duration": 450,
+                                    "duration": 650,
                                     "redraw": True,
                                 },
-                                "fromcurrent": True,
                                 "transition": {
-                                    "duration": 150,
+                                    "duration": 0,
                                 },
                             },
                         ],
@@ -213,11 +222,11 @@ def add_animation_controls(fig, frame_count):
                         "args": [
                             [None],
                             {
+                                "mode": "immediate",
                                 "frame": {
                                     "duration": 0,
                                     "redraw": False,
                                 },
-                                "mode": "immediate",
                                 "transition": {
                                     "duration": 0,
                                 },
@@ -238,6 +247,15 @@ def add_animation_controls(fig, frame_count):
 
                 "currentvalue": {
                     "prefix": "🔥 SIMULATION STEP: ",
+                    "font": {
+                        "color": "#FFFFFF",
+                        "size": 14,
+                    },
+                },
+
+                "font": {
+                    "color": "#FFFFFF",
+                    "size": 12,
                 },
 
                 "steps": slider_steps,
@@ -256,16 +274,13 @@ def create_3d_terrain(x, y, terrain, risk, grids):
 
     fig = go.Figure()
 
-    # Terrain surface
     fig.add_trace(
         go.Surface(
             x=x,
             y=y,
             z=terrain,
-
             surfacecolor=terrain,
             colorscale=TERRAIN_COLORS,
-
             showscale=True,
 
             colorbar={
@@ -293,6 +308,7 @@ def create_3d_terrain(x, y, terrain, risk, grids):
     )
 
     # Illustrative tree markers
+
     tree_rows = np.arange(2, 62, 4)
     tree_cols = np.arange(2, 62, 4)
 
@@ -321,12 +337,13 @@ def create_3d_terrain(x, y, terrain, risk, grids):
                 "symbol": "diamond",
             },
 
-            name="🌲 Illustrative Trees",
+            name="Illustrative Trees",
             hoverinfo="skip",
         )
     )
 
     # Static high-risk markers
+
     risk_rows, risk_cols = np.where(risk >= 60)
 
     fig.add_trace(
@@ -346,11 +363,12 @@ def create_3d_terrain(x, y, terrain, risk, grids):
                 "opacity": 0.8,
             },
 
-            name="⚠️ High Risk",
+            name="High Risk",
         )
     )
 
     # Burning cells
+
     fig.add_trace(
         go.Scatter3d(
             x=[],
@@ -364,17 +382,19 @@ def create_3d_terrain(x, y, terrain, risk, grids):
                 "color": "#ff6b00",
                 "symbol": "circle",
                 "opacity": 1,
+
                 "line": {
                     "color": "#ffdd55",
                     "width": 2,
                 },
             },
 
-            name="🔥 Burning",
+            name="Burning",
         )
     )
 
     # Burned cells
+
     fig.add_trace(
         go.Scatter3d(
             x=[],
@@ -389,11 +409,10 @@ def create_3d_terrain(x, y, terrain, risk, grids):
                 "opacity": 0.8,
             },
 
-            name="⬛ Burned",
+            name="Burned",
         )
     )
 
-    # Only matching grids can be overlaid
     aligned = get_aligned_grids(grids, terrain.shape)
 
     frames = []
@@ -541,13 +560,14 @@ def create_2d_elevation(x, y, terrain, grids):
                 "color": "#ff6b00",
                 "size": 9,
                 "symbol": "circle",
+
                 "line": {
                     "color": "#ffdd55",
                     "width": 2,
                 },
             },
 
-            name="🔥 Burning",
+            name="Burning",
         )
     )
 
@@ -563,7 +583,7 @@ def create_2d_elevation(x, y, terrain, grids):
                 "size": 5,
             },
 
-            name="⬛ Burned",
+            name="Burned",
         )
     )
 
@@ -675,13 +695,14 @@ def create_risk_heatmap(risk, grids):
                 "color": "#ff6b00",
                 "size": 9,
                 "symbol": "circle",
+
                 "line": {
                     "color": "#ffdd55",
                     "width": 2,
                 },
             },
 
-            name="🔥 Burning",
+            name="Burning",
         )
     )
 
@@ -697,7 +718,7 @@ def create_risk_heatmap(risk, grids):
                 "size": 5,
             },
 
-            name="⬛ Burned",
+            name="Burned",
         )
     )
 
@@ -876,9 +897,15 @@ def render_forest_map():
         "| 🚒 PS1 FIRE SIMULATION"
     )
 
-    x, y, terrain, risk = load_forest_data()
+    try:
+        x, y, terrain, risk = load_forest_data()
+
+    except (ValueError, TypeError, KeyError) as error:
+        st.error(f"Forest data error: {error}")
+        return None
 
     # Risk distribution
+
     low = int(np.sum(risk < 40))
     moderate = int(np.sum((risk >= 40) & (risk < 60)))
     high = int(np.sum((risk >= 60) & (risk < 80)))
@@ -888,8 +915,8 @@ def render_forest_map():
 
     c1.metric("🟢 LOW RISK", f"{low:,}")
     c2.metric("🟡 MODERATE", f"{moderate:,}")
-    c3.metric("🟠 HIGH RISK", f"{high:,}")
-    c4.metric("🔴 CRITICAL RISK", f"{critical:,}")
+    c3.metric("🟠 HIGH", f"{high:,}")
+    c4.metric("🔴 CRITICAL", f"{critical:,}")
 
     grids = get_ps1_grids()
 
@@ -897,7 +924,7 @@ def render_forest_map():
 
         st.success(
             f"🔥 {len(grids)} PS1 simulation snapshots available. "
-            "Use PLAY FIRE to view the animation."
+            "Select a map and use PLAY FIRE."
         )
 
     else:
@@ -906,101 +933,79 @@ def render_forest_map():
             "Run the PS1 mission to load fire animation snapshots."
         )
 
-    # Four visualization tabs
-    tabs = st.tabs([
-        "🌲 3D FOREST TERRAIN",
-        "🏞️ 2D ELEVATION MAP",
-        "🔥 2D RISK HEATMAP",
-        "🚒 PS1 SIMULATION GRID",
-    ])
+    # Only one visualization is created per run.
 
-    # TAB 1: 3D TERRAIN
-    with tabs[0]:
+    selected_map = st.selectbox(
+        "SELECT FOREST VISUALIZATION",
+
+        [
+            "🌲 3D FOREST TERRAIN",
+            "🏞️ 2D ELEVATION MAP",
+            "🔥 2D RISK HEATMAP",
+            "🚒 PS1 SIMULATION GRID",
+        ],
+
+        key="fireline_map_selector",
+    )
+
+    fig = None
+
+    if selected_map == "🌲 3D FOREST TERRAIN":
 
         st.caption(
-            "Explore the 3D terrain using rotation and zoom. "
-            "Fire markers appear when matching PS1 snapshots are available."
+            "Explore the 3D terrain using rotation and zoom."
         )
 
-        st.plotly_chart(
-            create_3d_terrain(x, y, terrain, risk, grids),
-
-            width="stretch",
-
-            config={
-                "scrollZoom": True,
-                "displayModeBar": True,
-                "responsive": True,
-            },
+        fig = create_3d_terrain(
+            x, y, terrain, risk, grids
         )
 
-    # TAB 2: ELEVATION MAP
-    with tabs[1]:
+    elif selected_map == "🏞️ 2D ELEVATION MAP":
 
         st.caption(
             "Elevation shading, contour lines and animated fire overlay."
         )
 
-        st.plotly_chart(
-            create_2d_elevation(x, y, terrain, grids),
-
-            width="stretch",
-
-            config={
-                "scrollZoom": True,
-                "displayModeBar": True,
-                "responsive": True,
-            },
+        fig = create_2d_elevation(
+            x, y, terrain, grids
         )
 
-    # TAB 3: RISK HEATMAP
-    with tabs[2]:
+    elif selected_map == "🔥 2D RISK HEATMAP":
 
         st.caption(
-            "🟢 Green = Low | 🟡 Yellow = Moderate | "
-            "🟠 Orange = High | 🔴 Red = Critical"
+            "Green = Low | Yellow = Moderate | "
+            "Orange = High | Red = Critical"
         )
 
-        st.plotly_chart(
-            create_risk_heatmap(risk, grids),
-
-            width="stretch",
-
-            config={
-                "scrollZoom": True,
-                "displayModeBar": True,
-                "responsive": True,
-            },
+        fig = create_risk_heatmap(
+            risk, grids
         )
 
-    # TAB 4: PS1 SIMULATION
-    with tabs[3]:
+    elif selected_map == "🚒 PS1 SIMULATION GRID":
 
         st.caption(
-            "🟩 Unburned | 🟧 Burning | ⬛ Burned"
+            "Green = Unburned | Orange = Burning | Grey = Burned."
         )
 
-        if grids:
-
-            st.plotly_chart(
-                create_simulation_grid(grids),
-
-                width="stretch",
-
-                config={
-                    "scrollZoom": True,
-                    "displayModeBar": True,
-                    "responsive": True,
-                },
-            )
-
-        else:
+        if not grids:
 
             st.warning(
                 "No PS1 grid snapshots found. Run the PS1 mission first."
             )
 
-    # FOOTER
+        else:
+
+            fig = create_simulation_grid(grids)
+
+    if fig is not None:
+
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            config=CHART_CONFIG,
+            key="fireline_selected_map",
+        )
+
     st.caption(
         "ℹ️ Educational visualization using synthetic backend data. "
         "Tree markers are illustrative, not measured tree locations. "
